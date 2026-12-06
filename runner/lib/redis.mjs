@@ -137,7 +137,11 @@ export async function startRedis({ port, workDir, logFile }) {
   const child = spawn(
     binary,
     ["--port", String(port), "--save", "", "--appendonly", "no", "--dir", dir],
-    { cwd: workDir, stdio: ["ignore", "pipe", "pipe"] },
+    {
+      cwd: workDir,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    },
   )
   child.stdout.pipe(log)
   child.stderr.pipe(log)

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### 审核修复（未发布）
+
+- 插件 checkout 关闭 `persist-credentials`，避免被测代码读取持久化 Token
+- POSIX 下 bot/Redis 子进程建独立进程组，`killTree` 可收掉 Chrome 等孙进程
+- `stopBot` 接收并关闭日志流（原 `stream` 未定义，异常被 CLI 吞掉）
+- 补齐 peer 公共 API：`sendNotice`、`sendRequest`、`actions()`、`frames()`、`selfId`
+- `profile.e2e.requiresSecrets` 与场景级 `requiresSecrets` 合并消费
+- `profile.tools` 至少校验 `ffmpeg` 存在性（暂不自动安装）
+- 文档明确「协议成功 ≠ 状态改变」，`set_*` 不修改夹具状态
+
 ### v0.1
 
 - 新增 `runner/`：prepare / install / boot / e2e / results / teardown

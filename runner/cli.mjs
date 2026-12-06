@@ -68,6 +68,14 @@ async function main() {
       pluginDir,
       profilePath: args.profile || "ci/profile.mjs",
     })
+    stage = "prepare"
+    for (const tool of profile.tools) {
+      if (tool !== "ffmpeg") throw new ContractError(`profile.tools 暂不支持：${tool}`)
+      const result = await runCommand("ffmpeg", ["-version"], { timeout: 15000 })
+      if (result.code !== 0) {
+        throw new EnvironmentError("profile.tools 声明了 ffmpeg，但环境里找不到可用的 ffmpeg")
+      }
+    }
     log.info(`插件：${pluginDir}`)
     log.info(`工作目录：${workDir}`)
 
@@ -203,7 +211,12 @@ async function main() {
         })
         continue
       }
-      const requires = scenario.meta?.requiresSecrets || []
+      const requires = [
+        ...new Set([
+          ...(profile.e2e.requiresSecrets || []),
+          ...(scenario.meta?.requiresSecrets || []),
+        ]),
+      ]
       if (requires.length) {
         const missing = requires.filter(key => !process.env[key])
         if (missing.length) {
@@ -261,9 +274,12 @@ async function main() {
   } finally {
     await context?.cleanup().catch(() => {})
     await peer?.close().catch(() => {})
-    await stopBot({ child: bot?.child, port, log: message => log.info(String(message).trim()) }).catch(
-      () => {},
-    )
+    await stopBot({
+      child: bot?.child,
+      stream: bot?.stream,
+      port,
+      log: message => log.info(String(message).trim()),
+    }).catch(() => {})
     await stopRedis({ port: redisPort, child: redisChild }).catch(() => {})
     log.info(`耗时：${Date.now() - startedAt}ms`)
     if (!keep) {

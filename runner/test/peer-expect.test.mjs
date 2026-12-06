@@ -35,6 +35,31 @@ test("回复先到、expect 后调用能命中缓存", async () => {
   assert.equal(message.text, "pong")
 })
 
+test("sendNotice / sendRequest 生成事件", () => {
+  const peer = makePeer()
+  let sent
+  peer.sendRaw = payload => {
+    sent = payload
+  }
+  peer.sendNotice({ type: "group_recall", group_id: 200000001, user_id: 10000003, message_id: 1 })
+  assert.equal(sent.post_type, "notice")
+  assert.equal(sent.notice_type, "group_recall")
+  peer.sendRequest({ type: "group", sub_type: "add", group_id: 200000001, user_id: 10000003 })
+  assert.equal(sent.post_type, "request")
+  assert.equal(sent.request_type, "group")
+})
+
+test("public API：selfId / frames", () => {
+  const peer = makePeer()
+  assert.equal(peer.selfId, "10000001")
+  peer.onOutboundMessage({
+    message_id: 1,
+    group_id: 200000001,
+    message: [{ type: "text", data: { text: "pong" } }],
+  })
+  assert.equal(peer.frames().length, 1)
+})
+
 test("expectAction 能匹配已记录动作", async () => {
   const peer = makePeer()
   peer.actionLog.push({ action: "get_group_info", params: { group_id: 200000001 } })

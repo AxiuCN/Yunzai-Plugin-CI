@@ -23,8 +23,11 @@ export async function startBot({ frameworkDir, port, logFile, log }) {
   return { child, stream }
 }
 
-export async function stopBot({ child, port, log }) {
-  if (!child || child.exitCode !== null) return
+export async function stopBot({ child, stream, port, log }) {
+  if (!child || child.exitCode !== null) {
+    stream?.end()
+    return
+  }
   try {
     await fetch(`http://127.0.0.1:${port}/exit`, { signal: AbortSignal.timeout(3000) })
   } catch {}
@@ -34,5 +37,6 @@ export async function stopBot({ child, port, log }) {
     log?.("[teardown] bot 未在 15s 内退出，强制结束\n")
     killTree(child)
     await waitExit(child, 5000)
+    stream?.end()
   }
 }

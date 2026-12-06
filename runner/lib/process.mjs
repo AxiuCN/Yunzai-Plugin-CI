@@ -65,6 +65,8 @@ export function spawnLogged(command, args, { cwd, env, logFile, prefix = "" }) {
     cwd,
     env: { ...process.env, ...env },
     stdio: ["ignore", "pipe", "pipe"],
+    // POSIX 下建独立进程组，killTree 才能用 -pid 收掉 Chrome 等孙进程
+    detached: process.platform !== "win32",
   })
   const pipe = chunk => {
     stream?.write(chunk)

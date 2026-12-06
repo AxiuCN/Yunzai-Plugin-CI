@@ -1,6 +1,5 @@
 import fs from "node:fs"
 import path from "node:path"
-import { createHash } from "node:crypto"
 import { ok, fail, ActionError } from "./envelope.mjs"
 import { normalizeMessage, textOf, at as atSegment, text as textSegment } from "./segments.mjs"
 import { createActions } from "./actions.mjs"
@@ -14,7 +13,7 @@ export class OneBotPeer {
     this.identity = identity
     this.log = log
     this.expectTimeout = expectTimeout
-    this.frames = []
+    this.frameLog = []
     this.messages = []
     this.cursor = 0
     this.waiters = []
@@ -272,6 +271,42 @@ export class OneBotPeer {
     }
   }
 
+  get selfId() {
+    return this.identity.selfId
+  }
+
+  actions() {
+    return this.actionLog.map(entry => ({
+      action: entry.action,
+      params: entry.params,
+      index: entry.index,
+    }))
+  }
+
+  frames() {
+    return [...this.frameLog]
+  }
+
+  sendNotice(input = {}) {
+    const { type, sub_type, ...rest } = input
+    this.sendEvent({
+      post_type: "notice",
+      notice_type: type || rest.notice_type,
+      sub_type,
+      ...rest,
+    })
+  }
+
+  sendRequest(input = {}) {
+    const { type, sub_type, ...rest } = input
+    this.sendEvent({
+      post_type: "request",
+      request_type: type || rest.request_type,
+      sub_type,
+      ...rest,
+    })
+  }
+
   sendEvent(event) {
     this.sendRaw({
       ...event,
@@ -330,12 +365,12 @@ export class OneBotPeer {
   }
 
   record(frame) {
-    this.frames.push(frame)
+    this.frameLog.push(frame)
     this.frameStream?.write(JSON.stringify(frame) + "\n")
   }
 
   frameTail(count = 20) {
-    const lines = this.frames.slice(-count).map(item => JSON.stringify(item))
+    const lines = this.frameLog.slice(-count).map(item => JSON.stringify(item))
     return `最后 ${lines.length} 帧：\n${lines.join("\n")}`
   }
 
