@@ -116,15 +116,67 @@ export function waitExit(child, timeout = 15000) {
   })
 }
 
+/** Windows：按 ParentProcessId 递归找子孙进程（父进程已退出也能找到，Windows 不改写 PPID）。 */
+function captureWindowsDescendants(pid) {
+  if (process.platform !== "win32") return []
+  const script = [
+    "$items = Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId",
+    "$items | ConvertTo-Json -Compress",
+  ].join("; ")
+  const result = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    encoding: "utf8",
+    timeout: 10000,
+    windowsHide: true,
+  })
+  if (result.status !== 0 || !result.stdout) return []
+  let rows
+  try {
+    rows = JSON.parse(result.stdout)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(rows)) rows = [rows]
+  const children = new Map()
+  for (const row of rows) {
+    const parent = String(row.ParentProcessId)
+    if (!children.has(parent)) children.set(parent, [])
+    children.get(parent).push(String(row.ProcessId))
+  }
+  const output = []
+  const queue = [String(pid)]
+  while (queue.length) {
+    const current = queue.shift()
+    for (const childPid of children.get(current) || []) {
+      output.push(childPid)
+      queue.push(childPid)
+    }
+  }
+  return output
+}
+
+function killWindowsPids(pids) {
+  for (const pid of pids) {
+    spawnSync("taskkill", ["/PID", String(pid), "/F"], { stdio: "ignore", windowsHide: true })
+  }
+}
+
 /**
  * 结束子进程及其进程树。POSIX 下按进程组处理：即使主进程已退出，
  * 只要组内还有孙进程（Chrome 等），仍会补一次 SIGKILL。
+ * Windows 没有进程组，先快照子孙 PID，再 taskkill /T；父进程已退出时
+ * 仍按 PPID 快照补杀（best-effort，不是 Job Object 级硬保证）。
  */
 export async function killTree(child) {
   if (!child) return
   if (process.platform === "win32") {
-    if (hasExited(child)) return
-    spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" })
+    const descendants = captureWindowsDescendants(child.pid)
+    if (!hasExited(child)) {
+      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      })
+    }
+    killWindowsPids(descendants)
     return
   }
 

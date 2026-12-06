@@ -13,6 +13,8 @@
 - 场景超时后 abort `ctx.signal`、停止后续场景，避免污染；`runCommand` 超时按进程树清理
 - `killTree` 即使主进程已退出也补杀整个进程组；`waitExit` 识别信号退出
 - 新增 `plugin-timeout` 夹具与 `timeout-isolation` 自测 job
+- Windows 按 PPID 快照清理父进程退出后的子孙进程（best-effort）
+- 新增三平台进程树清理单元测试
 
 ### v0.1
 
