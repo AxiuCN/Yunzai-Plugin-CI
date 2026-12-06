@@ -1,0 +1,150 @@
+name: Self Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Smoke (six combos)
+    uses: ./.github/workflows/plugin-ci.yml
+    with:
+      plugin-dir: fixtures/plugin-smoke
+      harness-ref: ${{ github.ref }}
+
+  negative:
+    name: Negative / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          check-latest: true
+      - name: Setup pnpm
+        shell: bash
+        run: npm install -g pnpm
+      - name: Setup Redis (Ubuntu)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          sudo systemctl stop redis-server 2>/dev/null || true
+      - name: Setup Redis (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          brew install redis
+      - name: Setup Redis (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          git clone --depth 1 https://github.com/zkteco-home/redis-windows "$RUNNER_TEMP/redis-win"
+          echo "CI_REDIS_BIN=$RUNNER_TEMP/redis-win/redis-server.exe" >> "$GITHUB_ENV"
+      - name: Expect failure
+        shell: bash
+        run: |
+          node runner/cli.mjs run \
+            --plugin-dir fixtures/plugin-fail \
+            --work-dir "$RUNNER_TEMP/ci-negative" \
+            --expect-exit 1
+
+  contract:
+    name: Contract error
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          check-latest: true
+      - name: Expect exit 3
+        shell: bash
+        run: |
+          node runner/cli.mjs run \
+            --plugin-dir fixtures/plugin-bad-schema \
+            --work-dir "$RUNNER_TEMP/ci-contract" \
+            --expect-exit 3
+
+  environment:
+    name: Environment error
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          check-latest: true
+      - name: Setup pnpm
+        run: npm install -g pnpm
+      - name: Setup Redis
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          sudo systemctl stop redis-server 2>/dev/null || true
+      - name: Expect exit 2
+        shell: bash
+        env:
+          CI_REDIS_BIN: /nonexistent/redis-server
+        run: |
+          node runner/cli.mjs run \
+            --plugin-dir fixtures/plugin-smoke \
+            --work-dir "$RUNNER_TEMP/ci-env" \
+            --redis-port 6399 \
+            --expect-exit 2
+
+  dead-test:
+    name: Dead test detection
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          check-latest: true
+      - name: Setup pnpm
+        run: npm install -g pnpm
+      - name: Setup Redis
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          sudo systemctl stop redis-server 2>/dev/null || true
+      - name: Expect exit 1 for all-unsupported
+        shell: bash
+        run: |
+          node runner/cli.mjs run \
+            --plugin-dir fixtures/plugin-skip \
+            --work-dir "$RUNNER_TEMP/ci-skip" \
+            --fail-on-all-unsupported \
+            --expect-exit 1
+
+  unit:
+    name: Unit / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          check-latest: true
+      - name: Run unit tests
+        shell: bash
+        run: node --test runner/test/*.test.mjs

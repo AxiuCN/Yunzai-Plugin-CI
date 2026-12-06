@@ -1,0 +1,386 @@
+import fs from "node:fs"
+import path from "node:path"
+import { createHash } from "node:crypto"
+import { ok, fail, ActionError } from "./envelope.mjs"
+import { normalizeMessage, textOf, at as atSegment, text as textSegment } from "./segments.mjs"
+import { createActions } from "./actions.mjs"
+import { TestFailure } from "../lib/errors.mjs"
+
+const IDLE_READY_MS = 600
+
+export class OneBotPeer {
+  constructor({ url, identity, log, frameFile, mediaDir, expectTimeout = 10000 }) {
+    this.url = url
+    this.identity = identity
+    this.log = log
+    this.expectTimeout = expectTimeout
+    this.frames = []
+    this.messages = []
+    this.cursor = 0
+    this.waiters = []
+    this.pending = new Map()
+    this.echoId = 0
+    this.lastActionAt = 0
+    this.loginAt = 0
+    this.actionsSeen = []
+    this.memberLists = new Set()
+    this.unknownActions = []
+    this.actionLog = []
+    this.actionWaiters = []
+    this.actionCursor = 0
+    this.state = {
+      messageId: 1,
+      nextMessageId: () => this.state.messageId++,
+      messages: new Map(),
+      onMessage: record => this.onOutboundMessage(record),
+    }
+    this.handlers = createActions({ identity, state: this.state })
+    this.mediaDir = mediaDir
+    if (mediaDir) fs.mkdirSync(mediaDir, { recursive: true })
+    this.frameStream = frameFile
+      ? (fs.mkdirSync(path.dirname(frameFile), { recursive: true }),
+        fs.createWriteStream(frameFile, { flags: "a" }))
+      : null
+    this.closed = false
+  }
+
+  async connect({ timeout = 180000 } = {}) {
+    this.connectAttempts = (this.connectAttempts || 0) + 1
+    this.log?.(`[peer] connect #${this.connectAttempts} → ${this.url}`)
+    await new Promise((resolve, reject) => {
+      const ws = new WebSocket(this.url)
+      this.ws = ws
+      const timer = setTimeout(() => {
+        reject(new TestFailure(`peer 连接超时：${this.url}`))
+      }, timeout)
+      ws.addEventListener("open", () => {
+        clearTimeout(timer)
+        this.log?.(`[peer] open #${this.connectAttempts} same=${this.ws === ws}`)
+        this.sendRaw({
+          post_type: "meta_event",
+          meta_event_type: "lifecycle",
+          sub_type: "connect",
+          self_id: Number(this.identity.selfId),
+          time: Math.floor(Date.now() / 1000),
+        })
+        this.record({ dir: "out", kind: "meta", payload: { lifecycle: "connect" } })
+        resolve()
+      })
+      ws.addEventListener("message", event => this.onRaw(event.data))
+      ws.addEventListener("error", event => {
+        clearTimeout(timer)
+        reject(new TestFailure(`peer 连接错误：${event?.message || "WebSocket error"}`))
+      })
+      ws.addEventListener("close", event => {
+        this.closed = true
+        const error = new TestFailure(
+          `peer 连接关闭（code=${event.code}, reason=${event.reason || "无"}）`,
+        )
+        for (const pending of this.pending.values()) pending.reject(error)
+        this.pending.clear()
+        for (const waiter of this.waiters.splice(0)) waiter.reject(error)
+        for (const waiter of this.actionWaiters.splice(0)) {
+          clearTimeout(waiter.timer)
+          waiter.reject(error)
+        }
+      })
+    })
+    return this
+  }
+
+  async waitReady({ timeout = 120000 } = {}) {
+    const started = Date.now()
+    while (Date.now() - started < timeout) {
+      if (this.closed) throw new TestFailure("peer 在就绪前断开")
+      const idle = Date.now() - this.lastActionAt
+      const loggedIn = this.actionsSeen.includes("get_login_info")
+      const membersLoaded =
+        this.memberLists.size >= this.identity.groups.length ||
+        (this.loginAt > 0 && Date.now() - this.loginAt > 2000)
+      if (loggedIn && membersLoaded && this.pending.size === 0 && idle > IDLE_READY_MS) return
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    throw new TestFailure(`peer 握手未在 ${timeout}ms 内完成`)
+  }
+
+  sendRaw(payload) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      throw new TestFailure("peer 未连接，无法发送")
+    }
+    this.ws.send(JSON.stringify(payload))
+  }
+
+  onRaw(raw) {
+    let data
+    try {
+      data = JSON.parse(String(raw))
+    } catch {
+      this.record({ dir: "in", kind: "invalid", payload: String(raw).slice(0, 500) })
+      return
+    }
+    if (data.action) {
+      this.handleAction(data)
+      return
+    }
+    if (data.echo !== undefined) {
+      const pending = this.pending.get(String(data.echo))
+      if (pending) {
+        clearTimeout(pending.timer)
+        this.pending.delete(String(data.echo))
+        if (data.status === "failed" || (data.retcode !== 0 && data.retcode !== 1)) {
+          pending.reject(new Error(data.wording || `动作失败：${data.retcode}`))
+        } else {
+          pending.resolve(data.data)
+        }
+      }
+      return
+    }
+    this.record({ dir: "in", kind: "event", payload: data })
+  }
+
+  async handleAction(request) {
+    const { action, params = {}, echo } = request
+    this.lastActionAt = Date.now()
+    this.actionsSeen.push(action)
+    this.record({ dir: "in", kind: "action", action, params: sanitize(params), echo })
+    this.actionLog.push({ action, params, index: this.actionLog.length })
+    this.dispatchActionWaiters()
+    const handler = this.handlers[action]
+    let response
+    try {
+      if (!handler) {
+        this.unknownActions.push(action)
+        throw new ActionError(1404, `unsupported action: ${action}`)
+      }
+      const data = await handler(params)
+      if (action === "get_login_info") this.loginAt = Date.now()
+      if (action === "get_group_member_list") this.memberLists.add(String(params.group_id))
+      response = ok(data, echo)
+    } catch (error) {
+      response = fail(error?.retcode ?? 1500, error?.message || String(error), echo)
+    }
+    this.sendRaw(response)
+    this.record({ dir: "out", kind: "response", action, echo, response: sanitize(response) })
+  }
+
+  onOutboundMessage(record) {
+    const message = normalizeMessage(record.message)
+    record.segments = message
+    record.text = textOf(message)
+    this.state.messages.set(String(record.message_id), { ...record, message })
+    this.record({
+      dir: "out",
+      kind: "message",
+      message: sanitize({ ...record, message }),
+    })
+    this.messages.push(record)
+    this.dispatchWaiters()
+  }
+
+  consume(index) {
+    if (index >= this.cursor) this.cursor = index + 1
+  }
+
+  dispatchWaiters() {
+    for (const waiter of [...this.waiters]) {
+      const index = this.messages.findIndex(
+        (message, i) => i >= waiter.from && waiter.predicate(message),
+      )
+      if (index >= 0) {
+        clearTimeout(waiter.timer)
+        waiter.resolve(this.messages[index])
+        this.waiters.splice(this.waiters.indexOf(waiter), 1)
+        this.consume(index)
+      }
+    }
+  }
+
+  expectMessage({ predicate, timeout = this.expectTimeout, label = "消息" }) {
+    const from = this.cursor
+    const index = this.messages.findIndex((message, i) => i >= from && predicate(message))
+    if (index >= 0) {
+      this.consume(index)
+      return Promise.resolve(this.messages[index])
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = { from, predicate, resolve, reject, timer: null }
+      waiter.timer = setTimeout(() => {
+        this.waiters.splice(this.waiters.indexOf(waiter), 1)
+        reject(new TestFailure(`等待${label}超时（${timeout}ms）\n${this.frameTail()}`))
+      }, timeout)
+      this.waiters.push(waiter)
+    })
+  }
+
+  expectGroupReply({ group, match, timeout } = {}) {
+    const groupId = String(group ?? this.identity.groups[0].id)
+    return this.expectMessage({
+      label: `群 ${groupId} 回复`,
+      timeout,
+      predicate: message => {
+        if (String(message.group_id) !== groupId) return false
+        return matchMessage(message, match)
+      },
+    })
+  }
+
+  expectPrivateReply({ user, match, timeout } = {}) {
+    const userId = String(user ?? this.identity.friends[0].id)
+    return this.expectMessage({
+      label: `用户 ${userId} 私聊回复`,
+      timeout,
+      predicate: message => {
+        if (String(message.user_id) !== userId || message.group_id) return false
+        return matchMessage(message, match)
+      },
+    })
+  }
+
+  expectAction(action, predicate = () => true, timeout = this.expectTimeout) {
+    const from = this.actionCursor
+    const index = this.actionLog.findIndex(
+      (entry, i) => i >= from && entry.action === action && predicate(entry.params, entry),
+    )
+    if (index >= 0) {
+      this.actionCursor = index + 1
+      return Promise.resolve(this.actionLog[index])
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = { from, action, predicate, resolve, reject, timer: null }
+      waiter.timer = setTimeout(() => {
+        this.actionWaiters.splice(this.actionWaiters.indexOf(waiter), 1)
+        reject(
+          new TestFailure(`等待动作 ${action} 超时（${timeout}ms）\n${this.frameTail()}`),
+        )
+      }, timeout)
+      this.actionWaiters.push(waiter)
+    })
+  }
+
+  dispatchActionWaiters() {
+    for (const waiter of [...this.actionWaiters]) {
+      const index = this.actionLog.findIndex(
+        (entry, i) =>
+          i >= waiter.from && entry.action === waiter.action && waiter.predicate(entry.params, entry),
+      )
+      if (index >= 0) {
+        clearTimeout(waiter.timer)
+        this.actionWaiters.splice(this.actionWaiters.indexOf(waiter), 1)
+        this.actionCursor = index + 1
+        waiter.resolve(this.actionLog[index])
+      }
+    }
+  }
+
+  sendEvent(event) {
+    this.sendRaw({
+      ...event,
+      self_id: Number(this.identity.selfId),
+      time: Math.floor(Date.now() / 1000),
+    })
+  }
+
+  sendGroupMessage({ group, user, text = "", segments = [], atBot = false } = {}) {
+    const groupId = String(group ?? this.identity.groups[0].id)
+    const userId = String(user ?? this.identity.groups[0].members.at(-1)?.id ?? "10000003")
+    const message = []
+    if (atBot) message.push(atSegment(this.identity.selfId))
+    if (text) message.push(textSegment(text))
+    message.push(...segments)
+    this.sendEvent({
+      post_type: "message",
+      message_type: "group",
+      sub_type: "normal",
+      message_id: this.state.nextMessageId(),
+      group_id: Number(groupId),
+      user_id: Number(userId),
+      font: 0,
+      sender: this.senderOf(groupId, userId),
+      message,
+      raw_message: text,
+    })
+    return { groupId, userId }
+  }
+
+  sendPrivateMessage({ user, text = "", segments = [] } = {}) {
+    const userId = String(user ?? this.identity.friends[0].id)
+    this.sendEvent({
+      post_type: "message",
+      message_type: "private",
+      sub_type: "friend",
+      message_id: this.state.nextMessageId(),
+      user_id: Number(userId),
+      font: 0,
+      sender: this.senderOf(null, userId),
+      message: [{ type: "text", data: { text } }, ...segments],
+      raw_message: text,
+    })
+    return { userId }
+  }
+
+  senderOf(groupId, userId) {
+    const group = this.identity.groups.find(item => item.id === groupId)
+    const member = group?.members.find(item => item.id === userId)
+    return {
+      user_id: Number(userId),
+      nickname: member?.nickname || userId,
+      card: member?.card || "",
+      role: member?.role || "member",
+    }
+  }
+
+  record(frame) {
+    this.frames.push(frame)
+    this.frameStream?.write(JSON.stringify(frame) + "\n")
+  }
+
+  frameTail(count = 20) {
+    const lines = this.frames.slice(-count).map(item => JSON.stringify(item))
+    return `最后 ${lines.length} 帧：\n${lines.join("\n")}`
+  }
+
+  async close() {
+    const error = new TestFailure("peer 已关闭")
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer)
+      pending.reject(error)
+    }
+    this.pending.clear()
+    for (const waiter of this.waiters.splice(0)) {
+      clearTimeout(waiter.timer)
+      waiter.reject(error)
+    }
+    for (const waiter of this.actionWaiters.splice(0)) {
+      clearTimeout(waiter.timer)
+      waiter.reject(error)
+    }
+    try {
+      this.ws?.close()
+    } catch {}
+    this.frameStream?.end()
+  }
+}
+
+function matchMessage(message, match) {
+  if (match === undefined) return true
+  if (match instanceof RegExp) return match.test(message.text)
+  if (typeof match === "function") return Boolean(match(message))
+  return message.text.includes(String(match))
+}
+
+function sanitize(value) {
+  if (typeof value === "string") return value.length > 2000 ? value.slice(0, 2000) + "…" : value
+  if (Array.isArray(value)) return value.map(sanitize)
+  if (value && typeof value === "object") {
+    const output = {}
+    for (const [key, item] of Object.entries(value)) {
+      if (key === "file" && typeof item === "string" && item.startsWith("base64://")) {
+        output[key] = `base64://<len=${item.length}>`
+      } else {
+        output[key] = sanitize(item)
+      }
+    }
+    return output
+  }
+  return value
+}

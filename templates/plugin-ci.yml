@@ -1,0 +1,20 @@
+# 消费者模板：复制到插件仓库 .github/workflows/ci.yml
+# 统一引用 @main（最新）；公共仓库更新后不需要改这里。
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    uses: AxiuCN/Yunzai-Plugin-CI/.github/workflows/plugin-ci.yml@main
+    # 需要 live 测试时，另建一个 workflow 调用 plugin-ci-live.yml，
+    # 并在本仓库配置 environment（审批人）；不要在这里传 secrets。

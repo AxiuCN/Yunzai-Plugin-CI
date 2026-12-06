@@ -1,0 +1,309 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { parseArgs } from "./lib/args.mjs"
+import { createLogger } from "./lib/log.mjs"
+import { loadProfile } from "./lib/profile.mjs"
+import {
+  cloneFramework,
+  cloneRepo,
+  copyPlugin,
+  readPackageName,
+  writeConfigs,
+  appendBuiltDependencies,
+  sanitizeWorkspaceConfig,
+  installDependencies,
+  frameworkCommit,
+} from "./lib/framework.mjs"
+import { startRedis, stopRedis, RespClient } from "./lib/redis.mjs"
+import { startBot, stopBot } from "./lib/bot.mjs"
+import { OneBotPeer } from "./peer/peer.mjs"
+import { createContext } from "./lib/context.mjs"
+import { discoverScenarios, loadScenario, runScenario } from "./lib/scenario.mjs"
+import {
+  createResults,
+  addUnit,
+  addScenario,
+  finalizeResults,
+  writeResults,
+} from "./lib/results.mjs"
+import { writeEnv } from "./lib/env.mjs"
+import { ContractError, EnvironmentError, TestFailure } from "./lib/errors.mjs"
+import { runCommand } from "./lib/process.mjs"
+
+const args = parseArgs()
+const command = args._[0] || "run"
+
+function numberArg(name, fallback) {
+  if (args[name] === undefined) return fallback
+  const value = Number(args[name])
+  if (!Number.isFinite(value)) throw new ContractError(`--${name} 必须是数字`)
+  return value
+}
+
+async function main() {
+  const pluginDir = path.resolve(args["plugin-dir"] || ".")
+  if (!fs.existsSync(path.join(pluginDir, "package.json"))) {
+    throw new ContractError(`插件目录缺少 package.json：${pluginDir}`)
+  }
+  const workDir = path.resolve(args["work-dir"] || path.join(os.tmpdir(), "yunzai-ci-work"))
+  const logsDir = path.join(workDir, "logs")
+  fs.mkdirSync(logsDir, { recursive: true })
+  const logFile = path.join(logsDir, "runner.log")
+  const log = createLogger({ file: logFile })
+  const port = numberArg("port", 2536)
+  const redisPort = numberArg("redis-port", 6379)
+  const keep = Boolean(args.keep) || process.env.CI_KEEP === "1"
+  const startedAt = Date.now()
+
+  let redisChild
+  let bot
+  let peer
+  let context
+  let exitCode = 0
+  let stage = "contract"
+
+  try {
+    const profile = await loadProfile({
+      pluginDir,
+      profilePath: args.profile || "ci/profile.mjs",
+    })
+    log.info(`插件：${pluginDir}`)
+    log.info(`工作目录：${workDir}`)
+
+    redisChild = await startRedis({
+      port: redisPort,
+      workDir,
+      logFile: path.join(logsDir, "redis.log"),
+    })
+    log.info(`Redis 已启动 :${redisPort}`)
+
+    stage = "prepare"
+    const frameworkDir = args["framework-dir"]
+      ? path.resolve(args["framework-dir"])
+      : path.join(workDir, "framework")
+    if (args["framework-dir"]) {
+      if (!fs.existsSync(path.join(frameworkDir, "app.js"))) {
+        throw new ContractError(`--framework-dir 不是框架目录：${frameworkDir}`)
+      }
+      log.info(`复用框架目录：${frameworkDir}`)
+    } else {
+      await cloneFramework({
+        dir: frameworkDir,
+        ref: args["framework-ref"] || profile.framework.ref || null,
+        log: message => log.info(String(message).trim()),
+      })
+    }
+
+    for (const companion of profile.companions) {
+      if (!companion?.repo || !companion?.dir) {
+        throw new ContractError("companions 需要 repo 与 dir")
+      }
+      await cloneRepo({
+        repo: companion.repo,
+        ref: companion.ref || null,
+        dir: path.join(frameworkDir, "plugins", companion.dir),
+        log: message => log.info(String(message).trim()),
+      })
+    }
+
+    const sourceDir = path.join(pluginDir, profile.plugin.dir || ".")
+    const pluginName = readPackageName(sourceDir)
+    const pluginDirName = pluginName.replace(/[^A-Za-z0-9._-]/g, "__")
+    const installedPlugin = copyPlugin({
+      source: sourceDir,
+      frameworkDir,
+      name: pluginDirName,
+    })
+    log.info(`插件已复制到 ${installedPlugin}`)
+
+    sanitizeWorkspaceConfig(frameworkDir)
+    appendBuiltDependencies(frameworkDir, profile.install.builtDependencies)
+    writeConfigs({ frameworkDir, profile, port, redisPort })
+    stage = "install"
+    if (args["skip-install"]) {
+      log.info("[install] 跳过（--skip-install）")
+    } else {
+      await installDependencies({
+        frameworkDir,
+        log: message => log.info(String(message).trimEnd()),
+      })
+    }
+
+    stage = "boot"
+    bot = await startBot({
+      frameworkDir,
+      port,
+      logFile: path.join(logsDir, "bot.log"),
+      log: message => log.info(String(message).trim()),
+    })
+
+    peer = new OneBotPeer({
+      url: `ws://127.0.0.1:${port}/OneBotv11`,
+      identity: profile.identity,
+      log: message => log.info(String(message).trim()),
+      frameFile: path.join(logsDir, "peer-frames.jsonl"),
+      mediaDir: path.join(logsDir, "media"),
+      expectTimeout: profile.e2e.timeouts.expect,
+    })
+    await peer.connect()
+    await peer.waitReady()
+    stage = "test"
+    log.info("peer 握手完成")
+
+    const env = writeEnv({
+      file: path.join(logsDir, "env.json"),
+      extra: {
+        framework: { commit: frameworkCommit(frameworkDir) },
+        redis: { version: await redisVersion(redisPort) },
+        matrix: { node: process.version, os: process.platform, arch: process.arch },
+      },
+    })
+
+    const results = createResults({
+      plugin: { name: pluginName, dir: sourceDir, commit: process.env.GITHUB_SHA || null },
+      env,
+    })
+
+    const pkg = JSON.parse(fs.readFileSync(path.join(sourceDir, "package.json"), "utf8"))
+    if (pkg?.scripts?.test) {
+      log.info("[unit] pnpm test")
+      const unit = await runCommand("pnpm", ["test"], {
+        cwd: installedPlugin,
+        timeout: 10 * 60 * 1000,
+      })
+      addUnit(results, unit)
+      log.info(`[unit] exit=${unit.code}`)
+    } else {
+      log.info("[unit] package.json 没有 test 脚本，跳过")
+    }
+
+    context = createContext({
+      peer,
+      framework: { root: frameworkDir, port, logFile: path.join(logsDir, "bot.log") },
+      redisPort,
+      pluginDir: sourceDir,
+      profile,
+      log: { info: (...a) => log.info(...a), warn: (...a) => log.warn(...a) },
+      env,
+    })
+
+    const files = discoverScenarios({ pluginDir: sourceDir, dirs: profile.e2e.dirs })
+    log.info(`[e2e] 发现 ${files.length} 个场景`)
+    for (const file of files) {
+      const scenario = await loadScenario(file)
+      const name = scenario.meta?.name || path.basename(file, ".e2e.mjs")
+      const unsupportedOn = scenario.meta?.unsupportedOn || []
+      if (unsupportedOn.includes(process.platform)) {
+        log.warn(`[e2e] ${name} 在 ${process.platform} 声明不支持，记为 unsupported`)
+        addScenario(results, {
+          name,
+          status: "unsupported",
+          reason: `unsupportedOn: ${unsupportedOn.join(",")}`,
+        })
+        continue
+      }
+      const requires = scenario.meta?.requiresSecrets || []
+      if (requires.length) {
+        const missing = requires.filter(key => !process.env[key])
+        if (missing.length) {
+          log.warn(`[e2e] ${name} 需要凭据，矩阵中显式跳过：${missing.join(",")}`)
+          addScenario(results, {
+            name,
+            status: "unsupported",
+            reason: `requiresSecrets: ${missing.join(",")}`,
+          })
+          continue
+        }
+      }
+      const entry = await runScenario({
+        scenario,
+        ctx: context,
+        defaultTimeout: profile.e2e.timeouts.scenario,
+      })
+      addScenario(results, entry)
+      log.info(`[e2e] ${entry.name}: ${entry.status} (${entry.ms}ms)`)
+      if (entry.status === "failed") log.error(entry.error)
+    }
+
+    if (
+      args["fail-on-all-unsupported"] &&
+      results.e2e.length > 0 &&
+      results.e2e.every(item => item.status === "unsupported")
+    ) {
+      log.error("[e2e] 所有场景都是 unsupported，判定为死测试")
+      results.e2e.push({
+        name: "__contract__",
+        status: "failed",
+        error: "所有场景都是 unsupported",
+      })
+      exitCode = 1
+    }
+
+    finalizeResults(results)
+    writeResults(path.join(logsDir, "results.json"), results)
+    log.info(`汇总：${JSON.stringify(results.summary)}`)
+    if (results.summary.failed > 0 || results.unit.failed > 0) exitCode = 1
+  } catch (error) {
+    if (error instanceof ContractError) {
+      exitCode = 3
+      log.error(`契约错误：${error.message}`)
+    } else if (error instanceof EnvironmentError) {
+      exitCode = 2
+      log.error(`环境错误：${error.message}`)
+    } else if (["prepare", "install", "boot"].includes(stage)) {
+      exitCode = 2
+      log.error(`环境失败（${stage}）：${error?.stack || error}`)
+    } else {
+      exitCode = 1
+      log.error(`运行失败：${error?.stack || error}`)
+    }
+  } finally {
+    await context?.cleanup().catch(() => {})
+    await peer?.close().catch(() => {})
+    await stopBot({ child: bot?.child, port, log: message => log.info(String(message).trim()) }).catch(
+      () => {},
+    )
+    await stopRedis({ port: redisPort, child: redisChild }).catch(() => {})
+    log.info(`耗时：${Date.now() - startedAt}ms`)
+    if (!keep) {
+      await new Promise(resolve => setTimeout(resolve, 300))
+      try {
+        fs.rmSync(workDir, { recursive: true, force: true })
+      } catch {}
+    } else {
+      log.info(`保留工作目录：${workDir}`)
+    }
+    log.close()
+  }
+
+  const expected = args["expect-exit"] === undefined ? null : Number(args["expect-exit"])
+  if (expected !== null) {
+    if (exitCode === expected) {
+      console.log(`expect-exit 匹配：${exitCode}`)
+      process.exit(0)
+    }
+    console.error(`expect-exit 不匹配：实际 ${exitCode}，期望 ${expected}`)
+    process.exit(1)
+  }
+  process.exit(exitCode)
+}
+
+async function redisVersion(port) {
+  const client = new RespClient({ port })
+  try {
+    await client.connect(3000)
+    const info = await client.command("INFO", "server")
+    const match = String(info).match(/redis_version:([^\r\n]+)/)
+    return match?.[1] || null
+  } catch {
+    return null
+  } finally {
+    await client.close()
+  }
+}
+
+main().catch(error => {
+  console.error(error)
+  process.exit(1)
+})

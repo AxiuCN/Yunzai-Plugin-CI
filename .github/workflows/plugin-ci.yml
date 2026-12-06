@@ -1,0 +1,116 @@
+name: Yunzai Plugin CI
+
+on:
+  workflow_call:
+    inputs:
+      plugin-dir:
+        description: 插件目录（相对调用方仓库根）
+        type: string
+        default: "."
+      profile:
+        description: profile 路径（相对插件目录）
+        type: string
+        default: "ci/profile.mjs"
+      framework-ref:
+        description: 固定框架 ref；留空跟 main 最新
+        type: string
+        default: ""
+      upload-artifacts:
+        description: 是否上传日志制品
+        type: boolean
+        default: true
+      harness-ref:
+        description: 仅自测使用；留空则用 workflow 自身 commit
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / node${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [24, 26]
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v7
+        with:
+          path: plugin
+
+      - name: Checkout CI harness
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository || 'AxiuCN/Yunzai-Plugin-CI' }}
+          ref: ${{ inputs.harness-ref || job.workflow_sha || github.ref }}
+          path: .ci-harness
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          check-latest: true
+
+      - name: Setup pnpm
+        shell: bash
+        run: npm install -g pnpm
+
+      - name: Setup Redis (Ubuntu)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          sudo systemctl stop redis-server 2>/dev/null || true
+
+      - name: Setup Redis (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          brew install redis
+
+      - name: Setup Redis (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          git clone --depth 1 https://github.com/zkteco-home/redis-windows "$RUNNER_TEMP/redis-win"
+          echo "CI_REDIS_BIN=$RUNNER_TEMP/redis-win/redis-server.exe" >> "$GITHUB_ENV"
+
+      - name: Run CI
+        shell: bash
+        env:
+          CI_KEEP: "1"
+          CI_WORKFLOW_REF: ${{ job.workflow_ref }}
+          CI_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          PLUGIN_DIR: ${{ inputs.plugin-dir }}
+          PROFILE: ${{ inputs.profile }}
+          FRAMEWORK_REF: ${{ inputs.framework-ref }}
+        run: |
+          node .ci-harness/runner/cli.mjs run \
+            --plugin-dir "$GITHUB_WORKSPACE/plugin/$PLUGIN_DIR" \
+            --profile "$PROFILE" \
+            --framework-ref "$FRAMEWORK_REF" \
+            --work-dir "$RUNNER_TEMP/ci-work" \
+            --port 2536 \
+            --redis-port 6379
+
+      - name: Upload logs
+        if: always() && inputs.upload-artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-${{ matrix.os }}-node${{ matrix.node }}
+          path: ${{ runner.temp }}/ci-work/logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Cleanup workspace
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/ci-work"
