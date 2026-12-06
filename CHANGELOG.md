@@ -10,7 +10,7 @@
 - 补齐 peer 公共 API：`sendNotice`、`sendRequest`、`actions()`、`frames()`、`selfId`
 - `profile.e2e.requiresSecrets` 与场景级 `requiresSecrets` 合并消费
 - `profile.tools` 至少校验 `ffmpeg` 存在性（暂不自动安装）
-- 文档明确「协议成功 ≠ 状态改变」，`set_*` 不修改夹具状态
+- 场景超时后 abort `ctx.signal`、停止后续场景，避免污染；`runCommand` 超时按进程树清理
 
 ### v0.1
 

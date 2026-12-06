@@ -33,12 +33,23 @@ export async function runScenario({ scenario, ctx, defaultTimeout = 60000 }) {
   const name = meta.name || path.basename(scenario.file, ".e2e.mjs")
   const timeout = Number(meta.timeout || defaultTimeout)
   const started = Date.now()
+  const controller = new AbortController()
+  const scenarioCtx = { ...ctx, signal: controller.signal }
   let timer
+  let timedOut = false
+  // 超时无法强制取消任意 JS：这里只做协作式 abort；调用方必须把超时视为
+  // 环境污染，停止后续场景，而不是继续跑。
+  const running = Promise.resolve().then(() => scenario.run(scenarioCtx))
+  running.catch(() => {})
   try {
     await Promise.race([
-      scenario.run(ctx),
+      running,
       new Promise((_, reject) => {
         timer = setTimeout(() => {
+          timedOut = true
+          controller.abort(
+            new TestFailure(`场景超时（${timeout}ms）：${name}`),
+          )
           reject(
             new TestFailure(
               `场景超时（${timeout}ms）：${name}\n${ctx.peer?.frameTail?.() || ""}`,
@@ -52,6 +63,7 @@ export async function runScenario({ scenario, ctx, defaultTimeout = 60000 }) {
     return {
       name,
       status: "failed",
+      timedOut,
       ms: Date.now() - started,
       error: error?.message || String(error),
       stack: error?.stack,

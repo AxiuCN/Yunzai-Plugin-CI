@@ -18,6 +18,8 @@ export function runCommand(command, args = [], options = {}) {
     env: { ...process.env, ...env },
     stdio: ["ignore", "pipe", "pipe"],
     shell: useShell,
+    // POSIX 下建独立进程组，超时才能连同 pnpm 拉起的子进程一起收掉
+    detached: process.platform !== "win32",
   })
   let stdout = ""
   let stderr = ""
@@ -31,20 +33,25 @@ export function runCommand(command, args = [], options = {}) {
   })
   return new Promise((resolve, reject) => {
     let timer
+    let settled = false
+    const finish = fn => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      fn()
+    }
     if (timeout > 0) {
       timer = setTimeout(() => {
-        child.kill()
-        reject(new Error(`命令超时：${command} ${args.join(" ")}`))
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        const error = new Error(`命令超时：${command} ${args.join(" ")}`)
+        killTree(child)
+        waitExit(child, 5000).then(() => reject(error))
       }, timeout)
     }
-    child.once("error", error => {
-      clearTimeout(timer)
-      reject(error)
-    })
-    child.once("exit", code => {
-      clearTimeout(timer)
-      resolve({ code, stdout, stderr })
-    })
+    child.once("error", error => finish(() => reject(error)))
+    child.once("exit", code => finish(() => resolve({ code, stdout, stderr })))
   })
 }
 

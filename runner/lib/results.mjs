@@ -34,7 +34,8 @@ export function finalizeResults(results) {
   results.summary = {
     passed: results.unit.passed + all.filter(i => i.status === "passed").length,
     failed: results.unit.failed + all.filter(i => i.status === "failed").length,
-    skipped: results.unit.skipped,
+    skipped:
+      results.unit.skipped + all.filter(item => item.status === "skipped").length,
     unsupported: all.filter(i => i.status === "unsupported").length,
   }
   return results

@@ -198,7 +198,8 @@ async function main() {
 
     const files = discoverScenarios({ pluginDir: sourceDir, dirs: profile.e2e.dirs })
     log.info(`[e2e] 发现 ${files.length} 个场景`)
-    for (const file of files) {
+    for (let fileIndex = 0; fileIndex < files.length; fileIndex++) {
+      const file = files[fileIndex]
       const scenario = await loadScenario(file)
       const name = scenario.meta?.name || path.basename(file, ".e2e.mjs")
       const unsupportedOn = scenario.meta?.unsupportedOn || []
@@ -237,6 +238,20 @@ async function main() {
       addScenario(results, entry)
       log.info(`[e2e] ${entry.name}: ${entry.status} (${entry.ms}ms)`)
       if (entry.status === "failed") log.error(entry.error)
+      if (entry.timedOut) {
+        log.error("[e2e] 场景超时后环境不可信，停止执行后续场景")
+        results.aborted = true
+        for (const rest of files.slice(fileIndex + 1)) {
+          addScenario(results, {
+            name: path.basename(rest, ".e2e.mjs"),
+            status: "skipped",
+            reason: "前序场景超时，环境不可信，未执行",
+          })
+        }
+        exitCode = 1
+        await peer.close().catch(() => {})
+        break
+      }
     }
 
     if (
