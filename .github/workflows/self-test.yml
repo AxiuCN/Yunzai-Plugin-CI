@@ -148,3 +148,49 @@ jobs:
       - name: Run unit tests
         shell: bash
         run: node --test runner/test/*.test.mjs
+
+  timeout-isolation:
+    name: Timeout isolation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          check-latest: true
+      - name: Setup pnpm
+        run: npm install -g pnpm
+      - name: Setup Redis
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          sudo systemctl stop redis-server 2>/dev/null || true
+      - name: Expect timeout stops later scenarios
+        shell: bash
+        env:
+          CI_KEEP: "1"
+        run: |
+          set +e
+          node runner/cli.mjs run \
+            --plugin-dir fixtures/plugin-timeout \
+            --work-dir "$RUNNER_TEMP/ci-timeout" \
+            --port 2536 \
+            --redis-port 6379
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ]; then
+            echo "expected exit 1, got $code"
+            exit 1
+          fi
+          node -e '
+            const fs = require("fs")
+            const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
+            if (r.aborted !== true) throw new Error("aborted 未标记")
+            if (r.e2e[0]?.timedOut !== true) throw new Error("首个场景未标记 timedOut")
+            if (r.e2e[1]?.status !== "skipped") throw new Error("后续场景未标记 skipped")
+            console.log("timeout isolation OK", JSON.stringify(r.summary))
+          ' "$RUNNER_TEMP/ci-timeout/logs/results.json"
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/ci-timeout"

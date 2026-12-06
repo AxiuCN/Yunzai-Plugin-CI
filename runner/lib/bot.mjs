@@ -17,7 +17,7 @@ export async function startBot({ frameworkDir, port, logFile, log }) {
     })
     await Promise.race([waitPort({ port, timeout: 180000 }), exited])
   } catch (error) {
-    killTree(child)
+    await killTree(child)
     throw new EnvironmentError(`框架端口未就绪：${error.message}`)
   }
   return { child, stream }
@@ -35,7 +35,7 @@ export async function stopBot({ child, stream, port, log }) {
   if (code !== null) stream?.end()
   if (code === null) {
     log?.("[teardown] bot 未在 15s 内退出，强制结束\n")
-    killTree(child)
+    await killTree(child)
     await waitExit(child, 5000)
     stream?.end()
   }

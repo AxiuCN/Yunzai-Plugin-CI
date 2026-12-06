@@ -41,13 +41,17 @@ export function runCommand(command, args = [], options = {}) {
       fn()
     }
     if (timeout > 0) {
-      timer = setTimeout(() => {
+      timer = setTimeout(async () => {
         if (settled) return
         settled = true
         clearTimeout(timer)
         const error = new Error(`命令超时：${command} ${args.join(" ")}`)
-        killTree(child)
-        waitExit(child, 5000).then(() => reject(error))
+        try {
+          await killTree(child)
+          await waitExit(child, 5000)
+        } finally {
+          reject(error)
+        }
       }, timeout)
     }
     child.once("error", error => finish(() => reject(error)))
@@ -84,36 +88,65 @@ export function spawnLogged(command, args, { cwd, env, logFile, prefix = "" }) {
   return { child, stream }
 }
 
+function hasExited(child) {
+  return child.exitCode !== null || child.signalCode !== null
+}
+
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+function groupAlive(pid) {
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function waitExit(child, timeout = 15000) {
-  if (child.exitCode !== null) return Promise.resolve(child.exitCode)
+  if (hasExited(child)) return Promise.resolve(child.exitCode ?? 0)
   return new Promise(resolve => {
     const timer = setTimeout(() => resolve(null), timeout)
-    child.once("exit", code => {
+    child.once("exit", (code, signal) => {
       clearTimeout(timer)
-      resolve(code)
+      resolve(code ?? (signal ? 0 : null))
     })
   })
 }
 
-export function killTree(child) {
-  if (!child || child.exitCode !== null) return
+/**
+ * 结束子进程及其进程树。POSIX 下按进程组处理：即使主进程已退出，
+ * 只要组内还有孙进程（Chrome 等），仍会补一次 SIGKILL。
+ */
+export async function killTree(child) {
+  if (!child) return
   if (process.platform === "win32") {
+    if (hasExited(child)) return
     spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" })
     return
   }
+
+  const pid = child.pid
   try {
-    process.kill(-child.pid, "SIGTERM")
+    process.kill(-pid, "SIGTERM")
   } catch {
-    child.kill("SIGTERM")
-  }
-  setTimeout(() => {
-    if (child.exitCode !== null) return
     try {
-      process.kill(-child.pid, "SIGKILL")
-    } catch {
+      child.kill("SIGTERM")
+    } catch {}
+  }
+  await delay(500)
+  if (groupAlive(pid)) {
+    try {
+      process.kill(-pid, "SIGKILL")
+    } catch {}
+  }
+  if (!hasExited(child)) {
+    try {
       child.kill("SIGKILL")
-    }
-  }, 3000).unref()
+    } catch {}
+  }
 }
 
 export function waitPort({ port, host = "127.0.0.1", timeout = 120000 }) {

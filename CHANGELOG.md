@@ -11,6 +11,8 @@
 - `profile.e2e.requiresSecrets` 与场景级 `requiresSecrets` 合并消费
 - `profile.tools` 至少校验 `ffmpeg` 存在性（暂不自动安装）
 - 场景超时后 abort `ctx.signal`、停止后续场景，避免污染；`runCommand` 超时按进程树清理
+- `killTree` 即使主进程已退出也补杀整个进程组；`waitExit` 识别信号退出
+- 新增 `plugin-timeout` 夹具与 `timeout-isolation` 自测 job
 
 ### v0.1
 
