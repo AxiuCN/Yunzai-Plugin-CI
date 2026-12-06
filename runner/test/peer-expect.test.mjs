@@ -49,6 +49,16 @@ test("sendNotice / sendRequest 生成事件", () => {
   assert.equal(sent.request_type, "group")
 })
 
+test("合并转发动作会记录 messages", () => {
+  const peer = makePeer()
+  const result = peer.handlers.send_group_forward_msg({
+    group_id: 200000001,
+    messages: [{ type: "node", data: { name: "测试", uin: "10000003", content: [] } }],
+  })
+  assert.ok(result.message_id)
+  assert.equal(peer.messages[0].segments[0].type, "node")
+})
+
 test("public API：selfId / frames", () => {
   const peer = makePeer()
   assert.equal(peer.selfId, "10000001")

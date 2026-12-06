@@ -15,6 +15,7 @@
 - 新增 `plugin-timeout` 夹具与 `timeout-isolation` 自测 job
 - Windows 按 PPID 快照清理父进程退出后的子孙进程（best-effort）
 - 新增三平台进程树清理单元测试
+- peer 记录 `send_group_forward_msg` / `send_private_forward_msg` 的 messages，便于断言合并转发
 
 ### v0.1
 

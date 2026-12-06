@@ -155,8 +155,10 @@ export function createActions({ identity, state }) {
     get_friend_msg_history: () => ({ messages: [] }),
     get_forward_msg: () => ({ messages: [] }),
 
-    send_group_forward_msg: params => send(params, "group"),
-    send_private_forward_msg: params => send(params, "private"),
+    send_group_forward_msg: params =>
+      send({ group_id: params.group_id, message: params.messages }, "group"),
+    send_private_forward_msg: params =>
+      send({ user_id: params.user_id, message: params.messages }, "private"),
 
     upload_group_file: () => ({ file_id: "ci-file" }),
     upload_private_file: () => ({ file_id: "ci-file" }),
