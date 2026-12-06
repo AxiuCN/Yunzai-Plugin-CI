@@ -17,6 +17,7 @@
 - 新增三平台进程树清理单元测试
 - peer 记录 `send_group_forward_msg` / `send_private_forward_msg` 的 messages，便于断言合并转发
 - 新增 `unit.log`（pnpm test 完整输出），补契约中的 unit 统计口径、场景顺序、meta.fresh 限制说明
+- reusable workflow 新增显式 `platforms` 输入（默认全平台）；缩减矩阵在 env/日志中标记 `reduced`
 
 ### v0.1
 

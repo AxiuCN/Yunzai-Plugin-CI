@@ -27,7 +27,8 @@
 | 框架 | 真实 TRSS-Yunzai，默认跟 `main` 最新，运行时记录 commit |
 | Node | 24、26 两条 major 线，各跟最新小版本（`check-latest: true`）；不写死补丁号；不覆盖 22 |
 | 工具 | 能 latest 就 latest：pnpm / Redis / Chrome 均取最新 |
-| 平台矩阵 | ubuntu-latest、windows-latest、macos-latest × Node 24/26 = 6 个 job |
+| 平台矩阵 | 默认 ubuntu-latest、windows-latest、macos-latest × Node 24/26 = 6 个 job |
+| 矩阵缩减 | 仅 `platforms` 输入可显式缩减；`env.json` 标记 `reduced` |
 | 协议 | 真实 OneBot v11（WebSocket）；公共侧提供测试对端（peer），不模拟框架侧 |
 | Redis | Linux：apt；macOS：brew；Windows：与官方安装器同源的 `zkteco-home/redis-windows` |
 | Windows 运行时 | 官方 Node win-x64 + `zkteco-home/redis-windows`（与 [Yunzai-Windows-Installer](https://github.com/TimeRainStarSky/Yunzai-Windows-Installer) 同源；v1 不装 MSYS2） |
@@ -66,7 +67,7 @@
 **正确性**
 
 1. **不得以跳过换通过** — 任何平台不得静默跳过重要测试；跳过必须可见、可统计。e2e 场景默认不允许跳过，确实不支持必须写 `unsupportedOn`。
-2. **不得为适配单一平台删减验证内容** — 六组合是硬要求，不允许用 input 缩减矩阵。
+2. **默认六组合；缩减必须显式** — `platforms` 是唯一缩减入口，必须由消费者 workflow 显式传入；`env.json` 会记录实际平台并标记 `reduced`，不得再提供其他隐式开关。缩减只作为用户明确授权的例外（如闭源插件预算），并建议配周级/发布前全矩阵。
 3. **环境必须真实** — 框架、插件加载、OneBot v11 协议交互必须是真的；只能替换 QQ 客户端这个外部不可控服务。
 4. **结论可复现** — 同 commit、同环境应得一致结果；浮动版本必须记录实际版本（`env.json`）。
 

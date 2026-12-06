@@ -11,6 +11,10 @@ on:
         description: profile 路径（相对插件目录）
         type: string
         default: "ci/profile.mjs"
+      platforms:
+        description: 平台矩阵（JSON 数组）；默认全平台，缩减会标记 reduced
+        type: string
+        default: '["ubuntu-latest","windows-latest","macos-latest"]'
       framework-ref:
         description: 固定框架 ref；留空跟 main 最新
         type: string
@@ -28,14 +32,39 @@ permissions:
   contents: read
 
 jobs:
+  prepare:
+    name: Prepare matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      platforms: ${{ steps.platforms.outputs.platforms }}
+      reduced: ${{ steps.platforms.outputs.reduced }}
+      label: ${{ steps.platforms.outputs.label }}
+    steps:
+      - name: Checkout CI harness
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository || 'AxiuCN/Yunzai-Plugin-CI' }}
+          ref: ${{ inputs.harness-ref || job.workflow_sha || github.ref }}
+          path: .ci-harness
+          persist-credentials: false
+
+      - name: Validate platforms
+        id: platforms
+        shell: bash
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: node .ci-harness/runner/platforms.mjs
+
   test:
-    name: ${{ matrix.os }} / node${{ matrix.node }}
+    name: ${{ matrix.os }} / node${{ matrix.node }} / ${{ needs.prepare.outputs.label }}
+    needs: prepare
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.prepare.outputs.platforms) }}
         node: [24, 26]
     steps:
       - name: Checkout plugin
@@ -88,6 +117,8 @@ jobs:
         shell: bash
         env:
           CI_KEEP: "1"
+          CI_PLATFORMS: ${{ needs.prepare.outputs.label }}
+          CI_MATRIX_REDUCED: ${{ needs.prepare.outputs.reduced }}
           CI_WORKFLOW_REF: ${{ job.workflow_ref }}
           CI_WORKFLOW_SHA: ${{ job.workflow_sha }}
           PLUGIN_DIR: ${{ inputs.plugin-dir }}

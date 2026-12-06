@@ -76,8 +76,13 @@ async function main() {
         throw new EnvironmentError("profile.tools 声明了 ffmpeg，但环境里找不到可用的 ffmpeg")
       }
     }
+    const platformLabel = process.env.CI_PLATFORMS || "linux+windows+macos"
+    const reducedMatrix = ["1", "true"].includes(process.env.CI_MATRIX_REDUCED)
     log.info(`插件：${pluginDir}`)
     log.info(`工作目录：${workDir}`)
+    log.info(
+      `平台矩阵：${platformLabel}${reducedMatrix ? "（reduced matrix，非全平台）" : ""}`,
+    )
 
     redisChild = await startRedis({
       port: redisPort,
@@ -164,7 +169,13 @@ async function main() {
       extra: {
         framework: { commit: frameworkCommit(frameworkDir) },
         redis: { version: await redisVersion(redisPort) },
-        matrix: { node: process.version, os: process.platform, arch: process.arch },
+        matrix: {
+          node: process.version,
+          os: process.platform,
+          arch: process.arch,
+          platforms: platformLabel,
+          reduced: reducedMatrix,
+        },
       },
     })
 
