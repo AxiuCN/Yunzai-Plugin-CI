@@ -181,6 +181,10 @@ async function main() {
         timeout: 10 * 60 * 1000,
       })
       addUnit(results, unit)
+      fs.writeFileSync(
+        path.join(logsDir, "unit.log"),
+        [unit.stdout, unit.stderr && `--- stderr ---\n${unit.stderr}`].filter(Boolean).join("\n"),
+      )
       log.info(`[unit] exit=${unit.code}`)
     } else {
       log.info("[unit] package.json 没有 test 脚本，跳过")
