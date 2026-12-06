@@ -16,7 +16,7 @@
 
 **消费者**：Axiu-Plugin、LinkFlow-Plugin、ProfileImg-Plugin、MCSM-Plugin、Atlas-Plugin 等。接入方式见 [`docs/接入指南.md`](docs/接入指南.md)。
 
-**当前阶段**：v0.1 已落地 `runner/`（含 OneBot v11 peer）、`.github/workflows/`（六组合 + self-test）、fixtures 与 runner 单元测试。Windows 本地已用 Node 24/26 + 干净框架 clone + zkteco Redis 跑通三场景；**Linux / macOS / GitHub runner 尚未实跑**，相关结论标未验证。下一步：首次云端 self-test、试点插件接入。
+**当前阶段**：v0.1 已落地并在 GitHub 云端跑通。Self Test run #1（`47674832111`）15 个 job 全绿：六组合 smoke、三平台 negative、contract、environment、dead-test、unit。六个矩阵 job 均 3/3 场景通过，Node 24.23 / 26.14，框架 commit `d94cb7f`。下一步：试点插件接入。
 
 **运行形态**：公共仓库提供 Reusable Workflow；消费者仓库只保留一行 `uses:`、`ci/profile.mjs`、`test/e2e/*.e2e.mjs`。
 

@@ -6,7 +6,7 @@
 ## 现状
 
 **v0.1**：`runner/`、OneBot v11 peer、六组合 reusable workflow、self-test 与 fixtures 已落地；
-runner 单元测试与 peer 握手校验通过。**尚未在 GitHub runner 上实跑**，跨平台结论仍标「未验证」。
+GitHub 云端 Self Test run #1 全绿（六组合 × Node 24/26，各 3/3 场景通过）。下一步接入试点插件。
 
 ## 它能做什么
 
