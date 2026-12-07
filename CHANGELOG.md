@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### 平台矩阵调整（未发布）
+
+- **移除 macOS**：默认矩阵改为 `ubuntu-latest` / `windows-latest` × Node 24/26 = 4 个 job；`platforms` 传入 `macos-latest` 会报契约错误，不静默忽略
+- 删除 reusable workflow 与 self-test 的 macOS Redis（brew）步骤；`runner/lib/platforms.mjs` 的 `ALL_PLATFORMS` 同步收缩
+- `fixtures/plugin-skip` 的 `unsupportedOn` 去掉 darwin；`self-test.yml` 的 negative / unit 矩阵改为两平台
+- 文档（AGENTS、README、架构、运行环境、契约、自测、待办、证据、排查、安全、版本、接入指南）同步两平台口径
+
 ### 审核修复（未发布）
 
 - 插件 checkout 关闭 `persist-credentials`，避免被测代码读取持久化 Token
@@ -17,7 +24,7 @@
 - 新增三平台进程树清理单元测试
 - peer 记录 `send_group_forward_msg` / `send_private_forward_msg` 的 messages，便于断言合并转发
 - 新增 `unit.log`（pnpm test 完整输出），补契约中的 unit 统计口径、场景顺序、meta.fresh 限制说明
-- reusable workflow 新增显式 `platforms` 输入（默认全平台）；缩减矩阵在 env/日志中标记 `reduced`
+- reusable workflow 新增显式 `platforms` 输入（默认全平台，当时含 macOS）；缩减矩阵在 env/日志中标记 `reduced`
 - peer 并发等待者改为「一条消息/动作只被领取一次」，条件重叠时不再重复命中同一条回复；补并发与 `close()` 清理测试
 - harness 检出不再退回 `github.ref`（那是调用方 ref）；`env.json` 的 `ci.workflow_sha` 改为实际检出目录的 commit
 
@@ -58,6 +65,3 @@
 - 新增 fixtures：smoke / fail / skip / crash / bad-schema / unknown-action
 - 新增 runner 单元测试（10 条）
 - Windows 本地实测：官方 Node 24/26 + zkteco Redis 8.12，三场景通过
-- GitHub 云端 Self Test run #1 全绿：六组合 × Node 24/26，各 3/3 场景通过
-- 版本引用改为 `@main`；runner 用 `-latest`；Node 只写 major；工具能 latest 就 latest
-- 文档体系：AGENTS + docs/（架构、契约、运行环境、安全、版本、接入、排查、自测、待办、证据）

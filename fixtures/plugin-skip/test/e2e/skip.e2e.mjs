@@ -1,6 +1,6 @@
 export const meta = {
-  name: "全平台不支持",
-  unsupportedOn: ["linux", "win32", "darwin"],
+  name: "两平台都不支持",
+  unsupportedOn: ["linux", "win32"],
 }
 
 export default async function () {}

@@ -12,9 +12,9 @@ on:
         type: string
         default: "ci/profile.mjs"
       platforms:
-        description: 平台矩阵（JSON 数组）；默认全平台，缩减会标记 reduced
+        description: 平台矩阵（JSON 数组）；默认 linux + windows，缩减会标记 reduced。macOS 已移除
         type: string
-        default: '["ubuntu-latest","windows-latest","macos-latest"]'
+        default: '["ubuntu-latest","windows-latest"]'
       framework-ref:
         description: 固定框架 ref；留空跟 main 最新
         type: string
@@ -153,13 +153,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y redis-server
           sudo systemctl stop redis-server 2>/dev/null || true
-
-      - name: Setup Redis (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          export HOMEBREW_NO_AUTO_UPDATE=1
-          brew install redis
 
       - name: Setup Redis (Windows)
         if: runner.os == 'Windows'

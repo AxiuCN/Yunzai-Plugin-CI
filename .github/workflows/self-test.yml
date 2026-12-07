@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   smoke:
-    name: Smoke (six combos)
+    name: Smoke (four combos)
     uses: ./.github/workflows/plugin-ci.yml
     with:
       plugin-dir: fixtures/plugin-smoke
@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -50,12 +50,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y redis-server
           sudo systemctl stop redis-server 2>/dev/null || true
-      - name: Setup Redis (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          export HOMEBREW_NO_AUTO_UPDATE=1
-          brew install redis
+
       - name: Setup Redis (Windows)
         if: runner.os == 'Windows'
         shell: bash
@@ -202,7 +197,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

@@ -11,12 +11,12 @@
 
 1. **不是插件**。它虽然放在 `app/plugins/` 下，但不得被 Yunzai 插件加载器当成插件加载——仓库根目录**不得出现 `index.js` 或任何 `.js`**，实现一律放子目录、用 `.mjs`。加载器只认顶层 `index.js` 与顶层 `.js`，不递归（见 `app/lib/plugins/loader.js`）。
 2. **不是某个插件的附庸**。公共侧不出现任何具体插件的仓库名、命令、数据结构、断言。
-3. **不是「让测试变绿」的工具**。目标是验证插件在真实框架、真实协议、真实三平台下的兼容性。
+3. **不是「让测试变绿」的工具**。目标是验证插件在真实框架、真实协议、真实两平台（Linux、Windows）下的兼容性。
 4. **不是凭据仓库**。不存放真实账号、Cookie、Stoken、第三方密钥。
 
 **消费者**：Axiu-Plugin、LinkFlow-Plugin、ProfileImg-Plugin、MCSM-Plugin、Atlas-Plugin 等。接入方式见 [`docs/接入指南.md`](docs/接入指南.md)。
 
-**当前阶段**：v0.1 已落地并在 GitHub 云端跑通。Self Test run #1（`47674832111`）15 个 job 全绿：六组合 smoke、三平台 negative、contract、environment、dead-test、unit。六个矩阵 job 均 3/3 场景通过，Node 24.23 / 26.14，框架 commit `d94cb7f`。下一步：试点插件接入。
+**当前阶段**：v0.1 已落地并在 GitHub 云端跑通，已有多个插件接入。平台矩阵为 Linux + Windows × Node 24/26；macOS 已从 CI 移除。下一步：稳定四组合、按需扩展数据缓存与 live 测试。
 
 **运行形态**：公共仓库提供 Reusable Workflow；消费者仓库只保留一行 `uses:`、`ci/profile.mjs`、`test/e2e/*.e2e.mjs`。
 
@@ -27,12 +27,12 @@
 | 框架 | 真实 TRSS-Yunzai，默认跟 `main` 最新，运行时记录 commit |
 | Node | 24、26 两条 major 线，各跟最新小版本（`check-latest: true`）；不写死补丁号；不覆盖 22 |
 | 工具 | 能 latest 就 latest：pnpm / Redis / Chrome 均取最新 |
-| 平台矩阵 | 默认 ubuntu-latest、windows-latest、macos-latest × Node 24/26 = 6 个 job |
+| 平台矩阵 | 默认 ubuntu-latest、windows-latest × Node 24/26 = 4 个 job；macOS 已移除（排队与机型漂移成本高于收益，不跑就不假装跑过） |
 | 矩阵缩减 | 仅 `platforms` 输入可显式缩减；`env.json` 标记 `reduced` |
 | 子模块 / 数据缓存 | 可选输入 `submodules`、`data-cache-key`、`data-cache-path`；缓存缺失不失败，插件自行跳过 |
 | 数据维护跑法 | `node runner/cli.mjs data --script <相对路径>`：装环境后跑插件自己的数据脚本，不启动 bot、不跑测试，产出 `data-results.json`；不接 reusable workflow |
 | 协议 | 真实 OneBot v11（WebSocket）；公共侧提供测试对端（peer），不模拟框架侧 |
-| Redis | Linux：apt；macOS：brew；Windows：与官方安装器同源的 `zkteco-home/redis-windows` |
+| Redis | Linux：apt；Windows：与官方安装器同源的 `zkteco-home/redis-windows` |
 | Windows 运行时 | 官方 Node win-x64 + `zkteco-home/redis-windows`（与 [Yunzai-Windows-Installer](https://github.com/TimeRainStarSky/Yunzai-Windows-Installer) 同源；v1 不装 MSYS2） |
 | Actions | 第一方 action 用 `@v7` major（按用户要求） |
 | 消费者引用 | Reusable Workflow 用 `@main`（最新），**不写 commit SHA / tag**；更新只改公共仓库一次。需要稳定闸门时可改 `@v1` |
@@ -45,7 +45,7 @@
 |---|---|
 | 组件、数据流、生命周期、为什么自建 peer | [`docs/架构.md`](docs/架构.md) |
 | `ci/profile.mjs`、e2e 场景 API、结果格式、跳过规则 | [`docs/契约.md`](docs/契约.md) |
-| 三平台怎么装、版本怎么取、Windows 安装器细节 | [`docs/运行环境.md`](docs/运行环境.md) |
+| 两平台怎么装、版本怎么取、Windows 安装器细节 | [`docs/运行环境.md`](docs/运行环境.md) |
 | fork PR、secrets、制品、runner 信任边界 | [`docs/安全.md`](docs/安全.md) |
 | 版本锚定、action 版本、废弃流程 | [`docs/版本与演进.md`](docs/版本与演进.md) |
 | 插件仓库怎么接、试点怎么协作 | [`docs/接入指南.md`](docs/接入指南.md) |
@@ -61,7 +61,7 @@
 3. **文档与代码同批** — 契约、环境、安全边界变更时，同一批更新 `docs/` 对应册与 `AGENTS.md` 快速参考。
 4. **证据分级** — 结论标「读码 / 文档 / 推断 / 未验证」，写清出处（文件路径、行号、命令输出）。没跑过就不能说跑过。
 5. **不扩大范围** — 契约与环境类改动先给方案再动手；试点插件的业务断言由插件开发会话负责，本仓库不改插件业务代码。
-6. **临时文件** — 产物只写系统临时目录或 `test/.test-tmp/`（gitignore）；不得写运行实例目录（Y 盘）与真实 bot 数据。
+6. **临时文件** — 产物只写系统临时目录或 `test/.test-tmp/`（gitignore）；不得写运行实例目录与真实 bot 数据。
 7. **不执行 git 操作** — 提交由用户完成；助手只提供摘要。
 
 ## 五、硬约束（改前必读）
@@ -69,7 +69,7 @@
 **正确性**
 
 1. **不得以跳过换通过** — 任何平台不得静默跳过重要测试；跳过必须可见、可统计。e2e 场景默认不允许跳过，确实不支持必须写 `unsupportedOn`。
-2. **默认六组合；缩减必须显式** — `platforms` 是唯一缩减入口，必须由消费者 workflow 显式传入；`env.json` 会记录实际平台并标记 `reduced`，不得再提供其他隐式开关。缩减只作为用户明确授权的例外（如闭源插件预算），并建议配周级/发布前全矩阵。
+2. **默认四组合；缩减必须显式** — `platforms` 是唯一缩减入口，必须由消费者 workflow 显式传入；`env.json` 会记录实际平台并标记 `reduced`，不得再提供其他隐式开关。缩减只作为用户明确授权的例外（如闭源插件预算），并建议配周级/发布前全矩阵。
 3. **环境必须真实** — 框架、插件加载、OneBot v11 协议交互必须是真的；只能替换 QQ 客户端这个外部不可控服务。
 4. **结论可复现** — 同 commit、同环境应得一致结果；浮动版本必须记录实际版本（`env.json`）。
 
@@ -94,7 +94,7 @@
 ## 六、交付前自查
 
 1. 每条关键结论都标了证据等级与出处；未验证部分如实列出
-2. 六组合是否完整覆盖，有没有「其余平台同理」含混带过
+2. 四组合是否完整覆盖，有没有「另一平台同理」含混带过
 3. 是否存在隐性「跳过 / 容忍失败 / 只跑部分」
 4. 敏感数据暴露面是否闭合（仓库、日志、PR、缓存、制品）
 5. 消费者升级会不会被静默影响

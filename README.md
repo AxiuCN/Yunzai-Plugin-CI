@@ -1,12 +1,12 @@
 # Yunzai-Plugin-CI
 
 为 AxiuCN 旗下 [TRSS-Yunzai](https://github.com/TimeRainStarSky/Yunzai) 插件提供统一的真实环境 CI：
-真实框架、真实 OneBot v11 协议交互、三平台 × Node 24/26 六组合。
+真实框架、真实 OneBot v11 协议交互、Linux + Windows × Node 24/26 四组合。
 
 ## 现状
 
-**v0.1**：`runner/`、OneBot v11 peer、六组合 reusable workflow、self-test 与 fixtures 已落地；
-GitHub 云端 Self Test run #1 全绿（六组合 × Node 24/26，各 3/3 场景通过）。下一步接入试点插件。
+**v0.1**：`runner/`、OneBot v11 peer、四组合 reusable workflow、self-test 与 fixtures 已落地；
+多个插件已接入。macOS 已移除：它的兼容收益低于排队与机型漂移的成本。
 
 ## 它能做什么
 
@@ -20,7 +20,6 @@ GitHub 云端 Self Test run #1 全绿（六组合 × Node 24/26，各 3/3 场景
 |---|---|---|
 | ubuntu-latest | ✅ | ✅ |
 | windows-latest | ✅ | ✅ |
-| macos-latest | ✅ | ✅ |
 
 Push 与 Pull Request 都跑完整矩阵，不设「廉价验证」档。
 
