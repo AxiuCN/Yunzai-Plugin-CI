@@ -4,10 +4,11 @@
 
 ### 平台矩阵调整（未发布）
 
-- **移除 macOS**：默认矩阵改为 `ubuntu-latest` / `windows-latest` × Node 24/26 = 4 个 job；`platforms` 传入 `macos-latest` 会报契约错误，不静默忽略
-- 删除 reusable workflow 与 self-test 的 macOS Redis（brew）步骤；`runner/lib/platforms.mjs` 的 `ALL_PLATFORMS` 同步收缩
-- `fixtures/plugin-skip` 的 `unsupportedOn` 去掉 darwin；`self-test.yml` 的 negative / unit 矩阵改为两平台
-- 文档（AGENTS、README、架构、运行环境、契约、自测、待办、证据、排查、安全、版本、接入指南）同步两平台口径
+- **macOS 改为 opt-in**：默认矩阵 `ubuntu-latest` / `windows-latest` × Node 24/26 = 4 个 job；显式传 `macos-latest` 仍可跑，但排队与超时自担
+- `runner/lib/platforms.mjs` 拆出 `DEFAULT_PLATFORMS` / `ALLOWED_PLATFORMS`；新增 `extended`（多跑默认之外）与 `reduced`（默认覆盖不全）两个正交标记
+- `env.json` 的 `matrix` 新增 `extended`，与 `reduced` 并列
+- `self-test.yml` 新增 `smoke-macos`（仅 schedule / workflow_dispatch），保证 opt-in 路径不被放坏
+- 文档（AGENTS、README、架构、运行环境、契约、自测、待办、证据、排查、安全、版本、接入指南）同步默认两平台 + macOS 可选口径
 
 ### 审核修复（未发布）
 

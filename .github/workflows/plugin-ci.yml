@@ -12,7 +12,7 @@ on:
         type: string
         default: "ci/profile.mjs"
       platforms:
-        description: 平台矩阵（JSON 数组）；默认 linux + windows，缩减会标记 reduced。macOS 已移除
+        description: 平台矩阵（JSON 数组）；默认 linux + windows。macOS 可选（opt-in，自担排队），缩减会标记 reduced
         type: string
         default: '["ubuntu-latest","windows-latest"]'
       framework-ref:
@@ -47,6 +47,7 @@ jobs:
     outputs:
       platforms: ${{ steps.platforms.outputs.platforms }}
       reduced: ${{ steps.platforms.outputs.reduced }}
+      extended: ${{ steps.platforms.outputs.extended }}
       label: ${{ steps.platforms.outputs.label }}
     steps:
       - name: Verify harness commit
@@ -154,6 +155,13 @@ jobs:
           sudo apt-get install -y redis-server
           sudo systemctl stop redis-server 2>/dev/null || true
 
+      - name: Setup Redis (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          brew install redis
+
       - name: Setup Redis (Windows)
         if: runner.os == 'Windows'
         shell: bash
@@ -167,6 +175,7 @@ jobs:
           CI_KEEP: "1"
           CI_PLATFORMS: ${{ needs.prepare.outputs.label }}
           CI_MATRIX_REDUCED: ${{ needs.prepare.outputs.reduced }}
+          CI_MATRIX_EXTENDED: ${{ needs.prepare.outputs.extended }}
           CI_WORKFLOW_REF: ${{ job.workflow_ref }}
           # 用实际检出的 commit，避免属性缺失时落回调用方的 GITHUB_SHA
           CI_WORKFLOW_SHA: ${{ steps.harness.outputs.sha }}

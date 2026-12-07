@@ -6,6 +6,7 @@ try {
   const lines = [
     `platforms=${JSON.stringify(result.platforms)}`,
     `reduced=${result.reduced}`,
+    `extended=${result.extended}`,
     `label=${result.label}`,
   ]
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, lines.join("\n") + "\n")

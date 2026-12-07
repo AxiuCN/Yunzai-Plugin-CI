@@ -452,6 +452,7 @@ async function runDataMaintenance() {
           arch: process.arch,
           platforms: process.env.CI_PLATFORMS || "linux+windows",
           reduced: ["1", "true"].includes(process.env.CI_MATRIX_REDUCED),
+          extended: ["1", "true"].includes(process.env.CI_MATRIX_EXTENDED),
           mode: "data",
         },
       },

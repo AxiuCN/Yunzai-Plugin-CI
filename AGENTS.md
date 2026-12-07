@@ -16,7 +16,7 @@
 
 **消费者**：Axiu-Plugin、LinkFlow-Plugin、ProfileImg-Plugin、MCSM-Plugin、Atlas-Plugin 等。接入方式见 [`docs/接入指南.md`](docs/接入指南.md)。
 
-**当前阶段**：v0.1 已落地并在 GitHub 云端跑通，已有多个插件接入。平台矩阵为 Linux + Windows × Node 24/26；macOS 已从 CI 移除。下一步：稳定四组合、按需扩展数据缓存与 live 测试。
+**当前阶段**：v0.1 已落地并在 GitHub 云端跑通，已有多个插件接入。平台矩阵默认 Linux + Windows × Node 24/26；macOS 为 opt-in。下一步：稳定四组合、按需扩展数据缓存与 live 测试。
 
 **运行形态**：公共仓库提供 Reusable Workflow；消费者仓库只保留一行 `uses:`、`ci/profile.mjs`、`test/e2e/*.e2e.mjs`。
 
@@ -27,8 +27,8 @@
 | 框架 | 真实 TRSS-Yunzai，默认跟 `main` 最新，运行时记录 commit |
 | Node | 24、26 两条 major 线，各跟最新小版本（`check-latest: true`）；不写死补丁号；不覆盖 22 |
 | 工具 | 能 latest 就 latest：pnpm / Redis / Chrome 均取最新 |
-| 平台矩阵 | 默认 ubuntu-latest、windows-latest × Node 24/26 = 4 个 job；macOS 已移除（排队与机型漂移成本高于收益，不跑就不假装跑过） |
-| 矩阵缩减 | 仅 `platforms` 输入可显式缩减；`env.json` 标记 `reduced` |
+| 平台矩阵 | 默认 ubuntu-latest、windows-latest × Node 24/26 = 4 个 job；macOS 为 opt-in（显式传 `platforms` 才跑，自担排队），`env.json` 记 `reduced` / `extended` |
+| 矩阵缩减 | 仅 `platforms` 输入可显式缩减；`env.json` 标记 `reduced`（默认覆盖不全）/ `extended`（多跑 macOS） |
 | 子模块 / 数据缓存 | 可选输入 `submodules`、`data-cache-key`、`data-cache-path`；缓存缺失不失败，插件自行跳过 |
 | 数据维护跑法 | `node runner/cli.mjs data --script <相对路径>`：装环境后跑插件自己的数据脚本，不启动 bot、不跑测试，产出 `data-results.json`；不接 reusable workflow |
 | 协议 | 真实 OneBot v11（WebSocket）；公共侧提供测试对端（peer），不模拟框架侧 |
@@ -69,7 +69,7 @@
 **正确性**
 
 1. **不得以跳过换通过** — 任何平台不得静默跳过重要测试；跳过必须可见、可统计。e2e 场景默认不允许跳过，确实不支持必须写 `unsupportedOn`。
-2. **默认四组合；缩减必须显式** — `platforms` 是唯一缩减入口，必须由消费者 workflow 显式传入；`env.json` 会记录实际平台并标记 `reduced`，不得再提供其他隐式开关。缩减只作为用户明确授权的例外（如闭源插件预算），并建议配周级/发布前全矩阵。
+2. **默认四组合；变更必须显式** — `platforms` 是唯一入口，缩减与加 macOS 都必须由消费者 workflow 显式传入；`env.json` 记录实际平台并标记 `reduced` / `extended`，不得再提供其他隐式开关。缩减只作为用户明确授权的例外（如闭源插件预算），并建议配周级/发布前全矩阵。
 3. **环境必须真实** — 框架、插件加载、OneBot v11 协议交互必须是真的；只能替换 QQ 客户端这个外部不可控服务。
 4. **结论可复现** — 同 commit、同环境应得一致结果；浮动版本必须记录实际版本（`env.json`）。
 

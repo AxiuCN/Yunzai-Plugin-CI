@@ -6,7 +6,7 @@
 ## 现状
 
 **v0.1**：`runner/`、OneBot v11 peer、四组合 reusable workflow、self-test 与 fixtures 已落地；
-多个插件已接入。macOS 已移除：它的兼容收益低于排队与机型漂移的成本。
+多个插件已接入。macOS 改为 opt-in：默认不跑，需要时显式选择。
 
 ## 它能做什么
 
@@ -20,6 +20,8 @@
 |---|---|---|
 | ubuntu-latest | ✅ | ✅ |
 | windows-latest | ✅ | ✅ |
+
+macOS 不在默认矩阵里：需要时在 `with.platforms` 显式加上 `macos-latest`，并接受排队与超时风险。
 
 Push 与 Pull Request 都跑完整矩阵，不设「廉价验证」档。
 

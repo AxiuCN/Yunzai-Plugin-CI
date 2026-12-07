@@ -18,6 +18,17 @@ jobs:
     with:
       plugin-dir: fixtures/plugin-smoke
 
+  # macOS 不在默认矩阵里，用一次真实 smoke 保证这条 opt-in 路径不是死的。
+  # 只跑定时与手动，避免每次 push 都去抢 macOS 队列。
+  smoke-macos:
+    name: Smoke (macOS, opt-in)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/plugin-ci.yml
+    with:
+      plugin-dir: fixtures/plugin-smoke
+      platforms: '["macos-latest"]'
+      upload-artifacts: false
+
   reduced:
     name: Reduced matrix (linux only)
     uses: ./.github/workflows/plugin-ci.yml
@@ -51,6 +62,12 @@ jobs:
           sudo apt-get install -y redis-server
           sudo systemctl stop redis-server 2>/dev/null || true
 
+      - name: Setup Redis (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          brew install redis
       - name: Setup Redis (Windows)
         if: runner.os == 'Windows'
         shell: bash
