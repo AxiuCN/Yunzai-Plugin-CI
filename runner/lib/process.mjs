@@ -10,7 +10,7 @@ function quote(value) {
 }
 
 export function runCommand(command, args = [], options = {}) {
-  const { cwd, env, timeout = 0, log } = options
+  const { cwd, env, timeout = 0, log, logFile, capture = true } = options
   const useShell = process.platform === "win32"
   const shellCommand = `${quote(command)} ${args.map(quote).join(" ")}`
   const child = spawn(useShell ? shellCommand : command, useShell ? [] : args, {
@@ -21,23 +21,32 @@ export function runCommand(command, args = [], options = {}) {
     // POSIX 下建独立进程组，超时才能连同 pnpm 拉起的子进程一起收掉
     detached: process.platform !== "win32",
   })
+  // 长任务（data 模式默认 150 分钟）不能把输出全攒在内存里：
+  // 传 logFile 时逐块落盘，capture=false 时不再累积，超时被杀也能留下已产出的日志。
+  if (logFile) fs.mkdirSync(path.dirname(logFile), { recursive: true })
+  const stream = logFile ? fs.createWriteStream(logFile, { flags: "a" }) : null
   let stdout = ""
   let stderr = ""
-  child.stdout.on("data", chunk => {
-    stdout += chunk
+  const handle = (chunk, sink) => {
+    if (capture) sink(chunk)
+    stream?.write(chunk)
     log?.(chunk.toString())
-  })
-  child.stderr.on("data", chunk => {
-    stderr += chunk
-    log?.(chunk.toString())
-  })
+  }
+  child.stdout.on("data", chunk => handle(chunk, text => (stdout += text)))
+  child.stderr.on("data", chunk => handle(chunk, text => (stderr += text)))
   return new Promise((resolve, reject) => {
     let timer
     let settled = false
-    const finish = fn => {
+    const closeStream = () =>
+      new Promise(resolve => {
+        if (!stream) return resolve()
+        stream.end(resolve)
+      })
+    const finish = async fn => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      await closeStream()
       fn()
     }
     if (timeout > 0) {
@@ -49,6 +58,7 @@ export function runCommand(command, args = [], options = {}) {
         try {
           await killTree(child)
           await waitExit(child, 5000)
+          await closeStream()
         } finally {
           reject(error)
         }

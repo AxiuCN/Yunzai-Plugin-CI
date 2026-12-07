@@ -35,6 +35,24 @@ test("拒绝绝对路径", () => {
   )
 })
 
+test("拒绝指向插件目录外的符号链接脚本", t => {
+  const dir = makePlugin()
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ci-data-outside-"))
+  const target = path.join(outside, "evil.mjs")
+  fs.writeFileSync(target, "// outside\n")
+  const link = path.join(dir, "ci", "link.mjs")
+  try {
+    fs.symlinkSync(target, link)
+  } catch (error) {
+    t.skip(`当前平台无法创建符号链接：${error.code}`)
+    return
+  }
+  assert.throws(
+    () => resolveDataScript({ pluginDir: dir, script: "ci/link.mjs" }),
+    /符号链接越界/,
+  )
+})
+
 test("拒绝不存在的脚本", () => {
   const dir = makePlugin()
   assert.throws(() => resolveDataScript({ pluginDir: dir, script: "ci/missing.mjs" }), /不存在/)

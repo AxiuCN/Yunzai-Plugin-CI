@@ -457,16 +457,25 @@ async function runDataMaintenance() {
     stage = "script"
     log.info(`[data] 执行 ${script.relative}（cwd=${installedPlugin}）`)
     const started = Date.now()
+    fs.appendFileSync(
+      path.join(logsDir, "data.log"),
+      `$ ${script.relative}\ncwd=${installedPlugin}\n`,
+    )
+    // 逐块落盘、不在内存里累积：脚本可能跑上小时，中途被杀也要留下日志
     const run = await runCommand(process.execPath, [script.relative], {
       cwd: installedPlugin,
       timeout: timeoutMs,
+      capture: false,
+      logFile: path.join(logsDir, "data.log"),
+      env: {
+        CI_INSTALLED_PLUGIN: installedPlugin,
+        CI_PLUGIN_SOURCE: sourceDir,
+        CI_WORK_DIR: workDir,
+        CI_LOGS_DIR: logsDir,
+      },
       log: chunk => process.stdout.write(chunk),
     })
     const ms = Date.now() - started
-    fs.writeFileSync(
-      path.join(logsDir, "data.log"),
-      [run.stdout, run.stderr && `--- stderr ---\n${run.stderr}`].filter(Boolean).join("\n"),
-    )
     finishDataResults(results, { code: run.code, ms })
     log.info(`[data] exit=${run.code} 耗时 ${ms}ms`)
     if (run.code !== 0 || results.script.timedOut) {

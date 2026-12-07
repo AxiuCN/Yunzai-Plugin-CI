@@ -1,8 +1,15 @@
-# 数据维护流水线模板（消费者仓库自建，不是 reusable workflow）
+# 数据维护流水线模板（消费者自建，不是 reusable workflow）
 #
 # 用途：定时 / 手动抓数据，写进 Actions 缓存供 CI 恢复。
 # 与 CI 的区别：只装环境 + 跑插件自己的数据脚本，不启动 bot、不跑测试。
 # 契约见 Yunzai-Plugin-CI 的 docs/契约.md 第 9 节。
+#
+# 缓存闭环（三处路径必须对上）：
+#   1. Restore 恢复到 checkout 的 plugin/<数据目录>；
+#   2. runner 把整个插件复制到 <work>/framework/plugins/<包名>，恢复的数据随之进入安装副本；
+#   3. 脚本在安装副本里就地更新数据，并把绝对路径写进 data-meta.json 的 path；
+#   4. Save 存的就是元数据里的 path（必须在 $RUNNER_TEMP/ci-data 下，--keep 保住）；
+#   5. 下一轮回到第 1 步 —— 存的是安装副本，恢复到的是 checkout，靠第 2 步的复制接上。
 name: Plugin Data
 
 on:
@@ -12,6 +19,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  DATA_DIR: <数据目录>              # 相对插件目录，例如 tool/<engine>/data
+  WORK_DIR: ${{ runner.temp }}/ci-data
 
 jobs:
   data:
@@ -38,7 +49,7 @@ jobs:
       - name: Restore previous data
         uses: actions/cache/restore@v6
         with:
-          path: plugin/<数据目录>
+          path: plugin/${{ env.DATA_DIR }}
           key: data-v1-probe-${{ github.run_id }}
           restore-keys: data-v1-
 
@@ -57,18 +68,27 @@ jobs:
             --plugin-dir "$GITHUB_WORKSPACE/plugin" \
             --profile ci/profile.data.mjs \
             --script ci/build-data.mjs \
-            --work-dir "$RUNNER_TEMP/ci-data" \
+            --work-dir "$WORK_DIR" \
             --keep
 
       - name: Read data version
         id: meta
         shell: bash
         run: |
-          # 版本口径在插件侧：脚本自己写一个 JSON，这里只读 key 与路径
+          # 版本口径在插件侧：脚本自己写 data-meta.json（key / path / changed）
           node -e '
             const fs = require("fs")
-            const meta = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/data-meta.json", "utf8"))
-            for (const [k, v] of Object.entries(meta)) fs.appendFileSync(process.env.GITHUB_OUTPUT, k + "=" + v + "\n")
+            const path = require("path")
+            const work = process.env.WORK_DIR
+            const meta = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, "data-meta.json"), "utf8"))
+            if (!meta.key || !meta.path) throw new Error("data-meta.json 缺 key 或 path")
+            const abs = path.resolve(meta.path)
+            if (!abs.startsWith(path.resolve(work) + path.sep)) {
+              throw new Error("数据路径不在 work dir 内，--keep 之后会被删掉：" + abs)
+            }
+            for (const [k, v] of Object.entries({ key: meta.key, path: abs, changed: String(meta.changed) })) {
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, k + "=" + v + "\n")
+            }
           '
 
       - name: Save data
@@ -84,10 +104,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: data-logs
-          path: ${{ runner.temp }}/ci-data/logs
+          path: ${{ env.WORK_DIR }}/logs
           if-no-files-found: ignore
 
       - name: Cleanup
         if: always()
         shell: bash
-        run: rm -rf "$RUNNER_TEMP/ci-data"
+        run: rm -rf "$WORK_DIR"

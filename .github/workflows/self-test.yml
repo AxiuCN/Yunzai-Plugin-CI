@@ -172,6 +172,9 @@ jobs:
             if (!m.cwd.endsWith(path.join("plugins", "plugin-data"))) {
               throw new Error("脚本 cwd 不是安装后的插件目录：" + m.cwd)
             }
+            if (m.env.installed !== m.cwd) throw new Error("CI_INSTALLED_PLUGIN 与 cwd 不一致")
+            const dataLog = fs.readFileSync(path.join(dir, "logs", "data.log"), "utf8")
+            if (!dataLog.includes("[fixture] build ok")) throw new Error("data.log 没有脚本输出")
             console.log("data mode OK")
           '
       - name: Expect script failure

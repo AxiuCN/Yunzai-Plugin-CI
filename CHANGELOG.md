@@ -34,6 +34,10 @@
 - 产出 `logs/data-results.json`（`mode: "data"`），不产出 `results.json`，避免与 CI 结论混淆
 - `env.json` 的 `matrix.mode` 标记 `data`
 - 新增 `fixtures/plugin-data` 与自测 job `data-mode`；契约文档补第 9 节
+- 脚本输出改为逐块写入 `logs/data.log`（`capture: false`，不在内存累积），超时/异常被杀也保留已产出部分
+- `--script` 校验补符号链接：跟随链接后仍须在插件目录内
+- data 模式注入 `CI_INSTALLED_PLUGIN` / `CI_PLUGIN_SOURCE` / `CI_WORK_DIR` / `CI_LOGS_DIR`
+- `templates/data-workflow.yml` 重写：明确「恢复在 checkout、脚本写安装副本、保存用 work dir 内绝对路径」的缓存闭环，并在读元数据时校验路径
 
 ### 数据缓存与子模块（未发布）
 
