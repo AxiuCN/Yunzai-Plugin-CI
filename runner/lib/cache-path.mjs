@@ -3,6 +3,10 @@ import { ContractError } from "./errors.mjs"
 
 function assertRelative(name, value) {
   if (!value || typeof value !== "string") throw new ContractError(`${name} 不能为空`)
+  // 控制字符（含换行）：会破坏 actions/cache 的 path 多行语义，也不该出现在路径里
+  if (/[\u0000-\u001f\u007f]/.test(value)) {
+    throw new ContractError(`${name} 不能包含控制字符：${JSON.stringify(value)}`)
+  }
   if (path.isAbsolute(value)) throw new ContractError(`${name} 必须是相对路径：${value}`)
   const parts = value.split(/[\\/]+/)
   if (parts.includes("..")) throw new ContractError(`${name} 不能包含 ..：${value}`)

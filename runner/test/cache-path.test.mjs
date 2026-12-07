@@ -36,6 +36,21 @@ test("规范化缓存路径字符串：去掉 . 段、统一 /", () => {
   )
 })
 
+test("拒绝控制字符（含换行）", () => {
+  assert.throws(
+    () => resolveDataCachePath({ workspace, pluginDir: ".", dataPath: "data\nother" }),
+    /控制字符/,
+  )
+  assert.throws(
+    () => resolveDataCachePath({ workspace, pluginDir: "a\u0000b", dataPath: "data" }),
+    /控制字符/,
+  )
+  assert.throws(
+    () => dataCachePathString({ pluginDir: ".", dataPath: "a\u0007b" }),
+    /控制字符/,
+  )
+})
+
 test("拒绝绝对路径", () => {
   assert.throws(
     () => resolveDataCachePath({ workspace, pluginDir: ".", dataPath: "/etc/passwd" }),

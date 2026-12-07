@@ -133,9 +133,15 @@ jobs:
       - name: Drop partial data
         if: steps.restore-data.outcome == 'failure'
         shell: bash
+        # 输入只经 env 传入：GitHub 的表达式替换是纯文本，直接写进 run 会让
+        # $(...) / 反引号在双引号内仍被 shell 展开；env 的值不再参与语法解析。
+        env:
+          PLUGIN_DIR: ${{ inputs.plugin-dir }}
+          DATA_CACHE_PATH: ${{ inputs.data-cache-path }}
         run: |
           echo "::warning::数据缓存恢复失败，本次按无数据运行"
-          rm -rf "plugin/${{ inputs.plugin-dir }}/${{ inputs.data-cache-path }}"
+          target="plugin/$PLUGIN_DIR/$DATA_CACHE_PATH"
+          rm -rf -- "$target"
 
       - name: Setup Node
         uses: actions/setup-node@v7
