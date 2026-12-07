@@ -35,7 +35,7 @@
 - `env.json` 的 `matrix.mode` 标记 `data`
 - 新增 `fixtures/plugin-data` 与自测 job `data-mode`；契约文档补第 9 节
 - 脚本输出改为逐块写入 `logs/data.log`（`capture: false`，不在内存累积），超时/异常被杀也保留已产出部分
-- `--script` 校验补符号链接：跟随链接后仍须在插件目录内
+- `--script` 校验补符号链接：跟随链接后仍须在插件目录内；返回的绝对路径保持入参写法（macOS 上 `/var` 是 `/private/var` 的链接，直接返回解析结果会让路径对不上）
 - data 模式注入 `CI_INSTALLED_PLUGIN` / `CI_PLUGIN_SOURCE` / `CI_WORK_DIR` / `CI_LOGS_DIR`
 - `data` 模式新增 `--data-path`：脚本成功后把安装副本里的数据目录回写到插件源目录，供 workflow 保存缓存
 - `templates/data-workflow.yml` 重写：恢复与保存都用 `plugin/<数据目录>`，靠 `--data-path` 回写形成闭环
