@@ -30,6 +30,12 @@ import {
 import { writeEnv } from "./lib/env.mjs"
 import { ContractError, EnvironmentError, TestFailure } from "./lib/errors.mjs"
 import { runCommand } from "./lib/process.mjs"
+import { resolveDataScript } from "./lib/data-script.mjs"
+import {
+  createDataResults,
+  finishDataResults,
+  writeDataResults,
+} from "./lib/data-results.mjs"
 
 const args = parseArgs()
 const command = args._[0] || "run"
@@ -41,7 +47,31 @@ function numberArg(name, fallback) {
   return value
 }
 
-async function main() {
+
+/** 统一退出：--expect-exit 用于负例自测。 */
+function finish(exitCode) {
+  const expected = args["expect-exit"] === undefined ? null : Number(args["expect-exit"])
+  if (expected !== null) {
+    if (exitCode === expected) {
+      console.log(`expect-exit 匹配：${exitCode}`)
+      process.exit(0)
+    }
+    console.error(`expect-exit 不匹配：实际 ${exitCode}，期望 ${expected}`)
+    process.exit(1)
+  }
+  process.exit(exitCode)
+}
+
+/** 契约错误 3、环境错误 2、其余 1（见 docs/契约.md「退出码」）。 */
+function exitCodeOf(error, stage) {
+  if (error instanceof ContractError) return 3
+  if (error instanceof EnvironmentError) return 2
+  if (["prepare", "install", "boot"].includes(stage)) return 2
+  return 1
+}
+
+/** 测试模式：prepare → install → boot → unit → e2e → collect → teardown。 */
+async function runTests() {
   const pluginDir = path.resolve(args["plugin-dir"] || ".")
   if (!fs.existsSync(path.join(pluginDir, "package.json"))) {
     throw new ContractError(`插件目录缺少 package.json：${pluginDir}`)
@@ -324,16 +354,151 @@ async function main() {
     log.close()
   }
 
-  const expected = args["expect-exit"] === undefined ? null : Number(args["expect-exit"])
-  if (expected !== null) {
-    if (exitCode === expected) {
-      console.log(`expect-exit 匹配：${exitCode}`)
-      process.exit(0)
-    }
-    console.error(`expect-exit 不匹配：实际 ${exitCode}，期望 ${expected}`)
-    process.exit(1)
+  return exitCode
+}
+
+/** 数据维护模式：prepare → install → setup → teardown。不启动 bot / Redis，不跑测试。 */
+async function runDataMaintenance() {
+  const startedAt = Date.now()
+  const pluginDir = path.resolve(args["plugin-dir"] || ".")
+  if (!fs.existsSync(path.join(pluginDir, "package.json"))) {
+    throw new ContractError(`插件目录缺少 package.json：${pluginDir}`)
   }
-  process.exit(exitCode)
+  const workDir = path.resolve(args["work-dir"] || path.join(os.tmpdir(), "yunzai-ci-data"))
+  const logsDir = path.join(workDir, "logs")
+  fs.mkdirSync(logsDir, { recursive: true })
+  const log = createLogger({ file: path.join(logsDir, "runner.log") })
+  const keep = Boolean(args.keep) || process.env.CI_KEEP === "1"
+  const timeoutMs = numberArg("timeout", 150) * 60 * 1000
+
+  let exitCode = 0
+  let stage = "contract"
+  let results = null
+
+  try {
+    const profile = await loadProfile({
+      pluginDir,
+      profilePath: args.profile || "ci/profile.mjs",
+    })
+    const sourceDir = path.join(pluginDir, profile.plugin.dir || ".")
+    const pluginName = readPackageName(sourceDir)
+    const script = resolveDataScript({ pluginDir: sourceDir, script: args.script })
+    results = createDataResults({
+      plugin: { name: pluginName, commit: process.env.GITHUB_SHA || null },
+      script: script.relative,
+    })
+    log.info(`[data] 插件：${pluginDir}`)
+    log.info(`[data] 脚本：${script.relative}`)
+
+    stage = "prepare"
+    const frameworkDir = args["framework-dir"]
+      ? path.resolve(args["framework-dir"])
+      : path.join(workDir, "framework")
+    if (args["framework-dir"]) {
+      if (!fs.existsSync(path.join(frameworkDir, "app.js"))) {
+        throw new ContractError(`--framework-dir 不是框架目录：${frameworkDir}`)
+      }
+      log.info(`复用框架目录：${frameworkDir}`)
+    } else {
+      await cloneFramework({
+        dir: frameworkDir,
+        ref: args["framework-ref"] || profile.framework.ref || null,
+        log: message => log.info(String(message).trim()),
+      })
+    }
+
+    for (const companion of profile.companions) {
+      if (!companion?.repo || !companion?.dir) {
+        throw new ContractError("companions 需要 repo 与 dir")
+      }
+      await cloneRepo({
+        repo: companion.repo,
+        ref: companion.ref || null,
+        dir: path.join(frameworkDir, "plugins", companion.dir),
+        log: message => log.info(String(message).trim()),
+      })
+    }
+
+    const installedPlugin = copyPlugin({
+      source: sourceDir,
+      frameworkDir,
+      name: pluginName.replace(/[^A-Za-z0-9._-]/g, "__"),
+    })
+    log.info(`插件已复制到 ${installedPlugin}`)
+
+    sanitizeWorkspaceConfig(frameworkDir)
+    appendBuiltDependencies(frameworkDir, profile.install.builtDependencies)
+
+    stage = "install"
+    if (args["skip-install"]) {
+      log.info("[install] 跳过（--skip-install）")
+    } else {
+      await installDependencies({
+        frameworkDir,
+        log: message => log.info(String(message).trimEnd()),
+      })
+    }
+
+    results.env = writeEnv({
+      file: path.join(logsDir, "env.json"),
+      extra: {
+        framework: { commit: frameworkCommit(frameworkDir) },
+        matrix: {
+          node: process.version,
+          os: process.platform,
+          arch: process.arch,
+          platforms: process.env.CI_PLATFORMS || "linux+windows+macos",
+          reduced: ["1", "true"].includes(process.env.CI_MATRIX_REDUCED),
+          mode: "data",
+        },
+      },
+    })
+
+    stage = "script"
+    log.info(`[data] 执行 ${script.relative}（cwd=${installedPlugin}）`)
+    const started = Date.now()
+    const run = await runCommand(process.execPath, [script.relative], {
+      cwd: installedPlugin,
+      timeout: timeoutMs,
+      log: chunk => process.stdout.write(chunk),
+    })
+    const ms = Date.now() - started
+    fs.writeFileSync(
+      path.join(logsDir, "data.log"),
+      [run.stdout, run.stderr && `--- stderr ---\n${run.stderr}`].filter(Boolean).join("\n"),
+    )
+    finishDataResults(results, { code: run.code, ms })
+    log.info(`[data] exit=${run.code} 耗时 ${ms}ms`)
+    if (run.code !== 0 || results.script.timedOut) {
+      exitCode = 1
+      log.error("[data] 脚本未成功结束，本次不产出可保存的数据")
+    }
+  } catch (error) {
+    exitCode = exitCodeOf(error, stage)
+    log.error(`[data] 失败（${stage}）：${error?.stack || error}`)
+    const timedOut = /超时/.test(String(error?.message || ""))
+    if (results) finishDataResults(results, { code: null, ms: 0, timedOut })
+  } finally {
+    if (results) writeDataResults(path.join(logsDir, "data-results.json"), results)
+    log.info(`耗时：${Date.now() - startedAt}ms`)
+    if (!keep) {
+      await new Promise(resolve => setTimeout(resolve, 300))
+      try {
+        fs.rmSync(workDir, { recursive: true, force: true })
+      } catch {}
+    } else {
+      log.info(`保留工作目录：${workDir}`)
+    }
+    log.close()
+  }
+
+  return exitCode
+}
+
+async function main() {
+  if (command === "run") return finish(await runTests())
+  if (command === "data") return finish(await runDataMaintenance())
+  throw new ContractError(`未知子命令：${command}（可用：run / data）`)
 }
 
 async function redisVersion(port) {
@@ -350,7 +515,8 @@ async function redisVersion(port) {
   }
 }
 
+
 main().catch(error => {
   console.error(error)
-  process.exit(1)
+  process.exit(exitCodeOf(error, "contract"))
 })

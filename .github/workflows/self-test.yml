@@ -141,6 +141,56 @@ jobs:
             --fail-on-all-unsupported \
             --expect-exit 1
 
+  data-mode:
+    name: Data maintenance mode
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          check-latest: true
+      - name: Run data mode
+        shell: bash
+        run: |
+          node runner/cli.mjs data \
+            --plugin-dir fixtures/plugin-data \
+            --script ci/build.mjs \
+            --work-dir "$RUNNER_TEMP/ci-data" \
+            --skip-install \
+            --keep
+          node -e '
+            const fs = require("fs")
+            const path = require("path")
+            const dir = process.env.RUNNER_TEMP + "/ci-data"
+            const r = JSON.parse(fs.readFileSync(path.join(dir, "logs", "data-results.json"), "utf8"))
+            if (r.mode !== "data") throw new Error("mode 不是 data")
+            if (r.ok !== true) throw new Error("ok 不是 true")
+            if (r.script.code !== 0) throw new Error("script.code 不是 0")
+            if (r.env.matrix.mode !== "data") throw new Error("env.matrix.mode 不是 data")
+            const marker = path.join(dir, "framework", "plugins", "plugin-data", "ci-out", "marker.json")
+            const m = JSON.parse(fs.readFileSync(marker, "utf8"))
+            if (!m.cwd.endsWith(path.join("plugins", "plugin-data"))) {
+              throw new Error("脚本 cwd 不是安装后的插件目录：" + m.cwd)
+            }
+            console.log("data mode OK")
+          '
+      - name: Expect script failure
+        shell: bash
+        run: |
+          node runner/cli.mjs data \
+            --plugin-dir fixtures/plugin-data \
+            --script ci/fail.mjs \
+            --work-dir "$RUNNER_TEMP/ci-data-fail" \
+            --skip-install \
+            --keep \
+            --expect-exit 1
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/ci-data" "$RUNNER_TEMP/ci-data-fail"
+
   unit:
     name: Unit / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

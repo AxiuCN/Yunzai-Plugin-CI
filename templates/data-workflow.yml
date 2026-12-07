@@ -1,0 +1,93 @@
+# 数据维护流水线模板（消费者仓库自建，不是 reusable workflow）
+#
+# 用途：定时 / 手动抓数据，写进 Actions 缓存供 CI 恢复。
+# 与 CI 的区别：只装环境 + 跑插件自己的数据脚本，不启动 bot、不跑测试。
+# 契约见 Yunzai-Plugin-CI 的 docs/契约.md 第 9 节。
+name: Plugin Data
+
+on:
+  schedule:
+    - cron: "13 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v7
+        with:
+          path: plugin
+          submodules: true          # 数据引擎是子模块时打开
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          check-latest: true
+
+      - name: Setup pnpm
+        shell: bash
+        run: npm install -g pnpm
+
+      - name: Restore previous data
+        uses: actions/cache/restore@v6
+        with:
+          path: plugin/<数据目录>
+          key: data-v1-probe-${{ github.run_id }}
+          restore-keys: data-v1-
+
+      - name: Checkout CI harness
+        uses: actions/checkout@v7
+        with:
+          repository: AxiuCN/Yunzai-Plugin-CI
+          ref: main
+          path: .ci-harness
+          persist-credentials: false
+
+      - name: Build data
+        shell: bash
+        run: |
+          node .ci-harness/runner/cli.mjs data \
+            --plugin-dir "$GITHUB_WORKSPACE/plugin" \
+            --profile ci/profile.data.mjs \
+            --script ci/build-data.mjs \
+            --work-dir "$RUNNER_TEMP/ci-data" \
+            --keep
+
+      - name: Read data version
+        id: meta
+        shell: bash
+        run: |
+          # 版本口径在插件侧：脚本自己写一个 JSON，这里只读 key 与路径
+          node -e '
+            const fs = require("fs")
+            const meta = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/data-meta.json", "utf8"))
+            for (const [k, v] of Object.entries(meta)) fs.appendFileSync(process.env.GITHUB_OUTPUT, k + "=" + v + "\n")
+          '
+
+      - name: Save data
+        if: steps.meta.outputs.changed == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.meta.outputs.path }}
+          key: ${{ steps.meta.outputs.key }}
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: data-logs
+          path: ${{ runner.temp }}/ci-data/logs
+          if-no-files-found: ignore
+
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/ci-data"
