@@ -23,10 +23,6 @@ on:
         description: 是否上传日志制品
         type: boolean
         default: true
-      harness-ref:
-        description: 仅自测使用；留空则用 workflow 自身 commit
-        type: string
-        default: ""
       submodules:
         description: 检出插件时是否初始化 git 子模块（带数据引擎子模块的插件需要）
         type: boolean
@@ -53,14 +49,20 @@ jobs:
       reduced: ${{ steps.platforms.outputs.reduced }}
       label: ${{ steps.platforms.outputs.label }}
     steps:
+      - name: Verify harness commit
+        if: job.workflow_sha == ''
+        shell: bash
+        run: |
+          echo "::error::无法确定 CI Harness 的 commit（job.workflow_sha 为空）；需要 GitHub.com 与较新的 runner，GHES 不支持"
+          exit 1
+
       - name: Checkout CI harness
         uses: actions/checkout@v7
         with:
           repository: ${{ job.workflow_repository || 'AxiuCN/Yunzai-Plugin-CI' }}
-          # job.workflow_* 指向被调用的 reusable workflow 自身；github.* 指向调用方。
-          # 不退回 github.ref：那是调用方仓库的 ref，在 harness 仓库未必存在。
-          # 属性为空（如 GHES）时留空，checkout 落回该仓库默认分支 main。
-          ref: ${{ inputs.harness-ref || job.workflow_sha }}
+          # job.workflow_sha 是「定义当前 job 的 workflow 文件」的 commit，即被调用方自身；
+          # github.* 指向调用方，不能用。
+          ref: ${{ job.workflow_sha }}
           path: .ci-harness
           persist-credentials: false
 
@@ -93,9 +95,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ${{ job.workflow_repository || 'AxiuCN/Yunzai-Plugin-CI' }}
-          # job.workflow_* 指向被调用的 reusable workflow 自身；github.* 指向调用方。
-          # 不退回 github.ref：那是调用方仓库的 ref，在 harness 仓库未必存在。
-          ref: ${{ inputs.harness-ref || job.workflow_sha }}
+          # 同 prepare：只用 workflow 自身的 commit，不接受调用方指定 ref
+          ref: ${{ job.workflow_sha }}
           path: .ci-harness
           persist-credentials: false
 

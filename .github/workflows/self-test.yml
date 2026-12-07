@@ -17,14 +17,12 @@ jobs:
     uses: ./.github/workflows/plugin-ci.yml
     with:
       plugin-dir: fixtures/plugin-smoke
-      harness-ref: ${{ github.ref }}
 
   reduced:
     name: Reduced matrix (linux only)
     uses: ./.github/workflows/plugin-ci.yml
     with:
       plugin-dir: fixtures/plugin-smoke
-      harness-ref: ${{ github.ref }}
       platforms: '["ubuntu-latest"]'
       upload-artifacts: false
 

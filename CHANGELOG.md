@@ -21,6 +21,12 @@
 - peer 并发等待者改为「一条消息/动作只被领取一次」，条件重叠时不再重复命中同一条回复；补并发与 `close()` 清理测试
 - harness 检出不再退回 `github.ref`（那是调用方 ref）；`env.json` 的 `ci.workflow_sha` 改为实际检出目录的 commit
 
+### 安全加固（未发布）
+
+- 移除 reusable workflow 的 `harness-ref` 输入：harness 检出只认 `job.workflow_sha`（被调用方自身 commit），调用方无法再指定任意 ref
+- `prepare` 在 `job.workflow_sha` 为空时直接失败，不静默回落到默认分支
+- 对应 CodeQL `actions/cache-poisoning/poisonable-step`
+
 ### 数据维护模式（未发布）
 
 - 新增 `data` 子命令：prepare → install → setup → teardown，装完环境后执行插件自己的数据脚本；不启动 Redis/bot/peer，不跑 unit 与 e2e
