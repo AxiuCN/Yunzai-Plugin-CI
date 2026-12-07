@@ -109,10 +109,11 @@ async function runTests() {
     }
     const platformLabel = process.env.CI_PLATFORMS || "linux+windows"
     const reducedMatrix = ["1", "true"].includes(process.env.CI_MATRIX_REDUCED)
+    const extendedMatrix = ["1", "true"].includes(process.env.CI_MATRIX_EXTENDED)
     log.info(`插件：${pluginDir}`)
     log.info(`工作目录：${workDir}`)
     log.info(
-      `平台矩阵：${platformLabel}${reducedMatrix ? "（reduced matrix，非默认两平台）" : ""}`,
+      `平台矩阵：${platformLabel}${reducedMatrix ? "（reduced matrix，非默认两平台）" : ""}${extendedMatrix ? "（extended，含 macOS）" : ""}`,
     )
 
     redisChild = await startRedis({
@@ -206,6 +207,7 @@ async function runTests() {
           arch: process.arch,
           platforms: platformLabel,
           reduced: reducedMatrix,
+          extended: extendedMatrix,
         },
         data: { key: process.env.CI_DATA_KEY || null },
       },
