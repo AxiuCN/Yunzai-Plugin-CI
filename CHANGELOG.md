@@ -19,6 +19,14 @@
 - 新增 `unit.log`（pnpm test 完整输出），补契约中的 unit 统计口径、场景顺序、meta.fresh 限制说明
 - reusable workflow 新增显式 `platforms` 输入（默认全平台）；缩减矩阵在 env/日志中标记 `reduced`
 
+### 数据缓存与子模块（未发布）
+
+- reusable workflow 新增 `submodules` 输入：检出插件时初始化 git 子模块（带数据引擎子模块的插件）
+- reusable workflow 新增 `data-cache-key` / `data-cache-path` 输入：恢复插件数据缓存，精确 key、未命中不报错；恢复前校验路径必须位于插件目录内
+- `env.json` 新增 `data.key`，仅在缓存命中时记录
+- 文档补充子模块 / 数据缓存边界；公共侧不产生、不维护、不校验缓存内容
+
+
 ### v0.1
 
 - 新增 `runner/`：prepare / install / boot / e2e / results / teardown

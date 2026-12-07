@@ -29,6 +29,7 @@
 | 工具 | 能 latest 就 latest：pnpm / Redis / Chrome 均取最新 |
 | 平台矩阵 | 默认 ubuntu-latest、windows-latest、macos-latest × Node 24/26 = 6 个 job |
 | 矩阵缩减 | 仅 `platforms` 输入可显式缩减；`env.json` 标记 `reduced` |
+| 子模块 / 数据缓存 | 可选输入 `submodules`、`data-cache-key`、`data-cache-path`；缓存缺失不失败，插件自行跳过 |
 | 协议 | 真实 OneBot v11（WebSocket）；公共侧提供测试对端（peer），不模拟框架侧 |
 | Redis | Linux：apt；macOS：brew；Windows：与官方安装器同源的 `zkteco-home/redis-windows` |
 | Windows 运行时 | 官方 Node win-x64 + `zkteco-home/redis-windows`（与 [Yunzai-Windows-Installer](https://github.com/TimeRainStarSky/Yunzai-Windows-Installer) 同源；v1 不装 MSYS2） |

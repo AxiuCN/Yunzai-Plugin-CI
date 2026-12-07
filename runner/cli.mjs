@@ -176,6 +176,7 @@ async function main() {
           platforms: platformLabel,
           reduced: reducedMatrix,
         },
+        data: { key: process.env.CI_DATA_KEY || null },
       },
     })
 

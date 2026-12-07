@@ -27,6 +27,18 @@ on:
         description: 仅自测使用；留空则用 workflow 自身 commit
         type: string
         default: ""
+      submodules:
+        description: 检出插件时是否初始化 git 子模块（带数据引擎子模块的插件需要）
+        type: boolean
+        default: false
+      data-cache-key:
+        description: 插件数据缓存的精确 key；留空则跳过恢复
+        type: string
+        default: ""
+      data-cache-path:
+        description: 数据缓存路径（相对插件目录）；配合 data-cache-key 使用
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -72,6 +84,7 @@ jobs:
         with:
           path: plugin
           persist-credentials: false
+          submodules: ${{ inputs.submodules }}
 
       - name: Checkout CI harness
         uses: actions/checkout@v7
@@ -80,6 +93,32 @@ jobs:
           ref: ${{ inputs.harness-ref || job.workflow_sha || github.ref }}
           path: .ci-harness
           persist-credentials: false
+
+      - name: Validate data cache path
+        if: inputs.data-cache-key != '' && inputs.data-cache-path != ''
+        shell: bash
+        env:
+          WORKSPACE: ${{ github.workspace }}
+          PLUGIN_DIR: ${{ inputs.plugin-dir }}
+          DATA_CACHE_PATH: ${{ inputs.data-cache-path }}
+        run: node .ci-harness/runner/validate-cache-path.mjs
+
+      - name: Restore plugin data
+        id: restore-data
+        if: inputs.data-cache-key != '' && inputs.data-cache-path != ''
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: plugin/${{ inputs.plugin-dir }}/${{ inputs.data-cache-path }}
+          key: ${{ inputs.data-cache-key }}
+          fail-on-cache-miss: false
+
+      - name: Drop partial data
+        if: steps.restore-data.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "::warning::数据缓存恢复失败，本次按无数据运行"
+          rm -rf "plugin/${{ inputs.plugin-dir }}/${{ inputs.data-cache-path }}"
 
       - name: Setup Node
         uses: actions/setup-node@v7
@@ -124,6 +163,7 @@ jobs:
           PLUGIN_DIR: ${{ inputs.plugin-dir }}
           PROFILE: ${{ inputs.profile }}
           FRAMEWORK_REF: ${{ inputs.framework-ref }}
+          CI_DATA_KEY: ${{ steps.restore-data.outputs.cache-hit == 'true' && inputs.data-cache-key || '' }}
         run: |
           node .ci-harness/runner/cli.mjs run \
             --plugin-dir "$GITHUB_WORKSPACE/plugin/$PLUGIN_DIR" \
