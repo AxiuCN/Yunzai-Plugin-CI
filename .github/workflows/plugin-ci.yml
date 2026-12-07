@@ -57,7 +57,10 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ${{ job.workflow_repository || 'AxiuCN/Yunzai-Plugin-CI' }}
-          ref: ${{ inputs.harness-ref || job.workflow_sha || github.ref }}
+          # job.workflow_* 指向被调用的 reusable workflow 自身；github.* 指向调用方。
+          # 不退回 github.ref：那是调用方仓库的 ref，在 harness 仓库未必存在。
+          # 属性为空（如 GHES）时留空，checkout 落回该仓库默认分支 main。
+          ref: ${{ inputs.harness-ref || job.workflow_sha }}
           path: .ci-harness
           persist-credentials: false
 
@@ -90,9 +93,16 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ${{ job.workflow_repository || 'AxiuCN/Yunzai-Plugin-CI' }}
-          ref: ${{ inputs.harness-ref || job.workflow_sha || github.ref }}
+          # job.workflow_* 指向被调用的 reusable workflow 自身；github.* 指向调用方。
+          # 不退回 github.ref：那是调用方仓库的 ref，在 harness 仓库未必存在。
+          ref: ${{ inputs.harness-ref || job.workflow_sha }}
           path: .ci-harness
           persist-credentials: false
+
+      - name: Record harness commit
+        id: harness
+        shell: bash
+        run: echo "sha=$(git -C .ci-harness rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Validate data cache path
         if: inputs.data-cache-key != '' && inputs.data-cache-path != ''
@@ -159,7 +169,8 @@ jobs:
           CI_PLATFORMS: ${{ needs.prepare.outputs.label }}
           CI_MATRIX_REDUCED: ${{ needs.prepare.outputs.reduced }}
           CI_WORKFLOW_REF: ${{ job.workflow_ref }}
-          CI_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          # 用实际检出的 commit，避免属性缺失时落回调用方的 GITHUB_SHA
+          CI_WORKFLOW_SHA: ${{ steps.harness.outputs.sha }}
           PLUGIN_DIR: ${{ inputs.plugin-dir }}
           PROFILE: ${{ inputs.profile }}
           FRAMEWORK_REF: ${{ inputs.framework-ref }}

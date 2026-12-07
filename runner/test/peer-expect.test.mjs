@@ -76,3 +76,57 @@ test("expectAction 能匹配已记录动作", async () => {
   const action = await peer.expectAction("get_group_info", p => p.group_id === 200000001)
   assert.equal(action.action, "get_group_info")
 })
+
+test("并发两个等待者：一条消息只被领取一次，第二条等不到", async () => {
+  const peer = makePeer()
+  const first = peer.expectGroupReply({ group: "200000001", match: /成功/, timeout: 300 })
+  const second = peer.expectGroupReply({ group: "200000001", match: /成功/, timeout: 300 })
+  peer.onOutboundMessage({
+    message_id: 1,
+    group_id: 200000001,
+    message: [{ type: "text", data: { text: "成功" } }],
+  })
+  const message = await first
+  assert.equal(message.text, "成功")
+  await assert.rejects(second, /等待群 200000001 回复超时/)
+})
+
+test("并发两个等待者：两条消息各领一条，不会重复命中", async () => {
+  const peer = makePeer()
+  const first = peer.expectGroupReply({ group: "200000001", match: /成功/ })
+  const second = peer.expectGroupReply({ group: "200000001", match: /成功/ })
+  for (const id of [1, 2]) {
+    peer.onOutboundMessage({
+      message_id: id,
+      group_id: 200000001,
+      message: [{ type: "text", data: { text: "成功" + id } }],
+    })
+  }
+  const [a, b] = await Promise.all([first, second])
+  assert.equal(a.message_id, 1)
+  assert.equal(b.message_id, 2)
+})
+
+test("并发动作等待者：一个动作只被领取一次", async () => {
+  const peer = makePeer()
+  const first = peer.expectAction("get_group_info", () => true, 300)
+  const second = peer.expectAction("get_group_info", () => true, 300)
+  peer.actionLog.push({ action: "get_group_info", params: { group_id: 1 }, index: 0 })
+  peer.dispatchActionWaiters()
+  const action = await first
+  assert.equal(action.params.group_id, 1)
+  await assert.rejects(second, /等待动作 get_group_info 超时/)
+})
+
+test("close 会拒绝未完成的等待者并清理定时器", async () => {
+  const peer = makePeer()
+  const messageWaiter = peer.expectGroupReply({ group: "200000001", timeout: 5000 })
+  const actionWaiter = peer.expectAction("get_group_info", () => true, 5000)
+  assert.equal(peer.waiters.length, 1)
+  assert.equal(peer.actionWaiters.length, 1)
+  await peer.close()
+  assert.equal(peer.waiters.length, 0)
+  assert.equal(peer.actionWaiters.length, 0)
+  await assert.rejects(messageWaiter, /peer 已关闭/)
+  await assert.rejects(actionWaiter, /peer 已关闭/)
+})

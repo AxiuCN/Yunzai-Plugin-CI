@@ -77,7 +77,10 @@ export class OneBotPeer {
         )
         for (const pending of this.pending.values()) pending.reject(error)
         this.pending.clear()
-        for (const waiter of this.waiters.splice(0)) waiter.reject(error)
+        for (const waiter of this.waiters.splice(0)) {
+          clearTimeout(waiter.timer)
+          waiter.reject(error)
+        }
         for (const waiter of this.actionWaiters.splice(0)) {
           clearTimeout(waiter.timer)
           waiter.reject(error)
@@ -182,13 +185,16 @@ export class OneBotPeer {
 
   dispatchWaiters() {
     for (const waiter of [...this.waiters]) {
+      // 下界取 waiter.from 与已消费游标的较大者：一条消息只由一个等待者领取。
+      // 否则条件重叠的并发等待者会同时命中同一条回复，掩盖漏发。
+      const from = Math.max(waiter.from, this.cursor)
       const index = this.messages.findIndex(
-        (message, i) => i >= waiter.from && waiter.predicate(message),
+        (message, i) => i >= from && waiter.predicate(message),
       )
       if (index >= 0) {
         clearTimeout(waiter.timer)
+        removeWaiter(this.waiters, waiter)
         waiter.resolve(this.messages[index])
-        this.waiters.splice(this.waiters.indexOf(waiter), 1)
         this.consume(index)
       }
     }
@@ -204,7 +210,7 @@ export class OneBotPeer {
     return new Promise((resolve, reject) => {
       const waiter = { from, predicate, resolve, reject, timer: null }
       waiter.timer = setTimeout(() => {
-        this.waiters.splice(this.waiters.indexOf(waiter), 1)
+        removeWaiter(this.waiters, waiter)
         reject(new TestFailure(`等待${label}超时（${timeout}ms）\n${this.frameTail()}`))
       }, timeout)
       this.waiters.push(waiter)
@@ -247,7 +253,7 @@ export class OneBotPeer {
     return new Promise((resolve, reject) => {
       const waiter = { from, action, predicate, resolve, reject, timer: null }
       waiter.timer = setTimeout(() => {
-        this.actionWaiters.splice(this.actionWaiters.indexOf(waiter), 1)
+        removeWaiter(this.actionWaiters, waiter)
         reject(
           new TestFailure(`等待动作 ${action} 超时（${timeout}ms）\n${this.frameTail()}`),
         )
@@ -258,13 +264,14 @@ export class OneBotPeer {
 
   dispatchActionWaiters() {
     for (const waiter of [...this.actionWaiters]) {
+      const from = Math.max(waiter.from, this.actionCursor)
       const index = this.actionLog.findIndex(
         (entry, i) =>
-          i >= waiter.from && entry.action === waiter.action && waiter.predicate(entry.params, entry),
+          i >= from && entry.action === waiter.action && waiter.predicate(entry.params, entry),
       )
       if (index >= 0) {
         clearTimeout(waiter.timer)
-        this.actionWaiters.splice(this.actionWaiters.indexOf(waiter), 1)
+        removeWaiter(this.actionWaiters, waiter)
         this.actionCursor = index + 1
         waiter.resolve(this.actionLog[index])
       }
@@ -394,6 +401,12 @@ export class OneBotPeer {
     } catch {}
     this.frameStream?.end()
   }
+}
+
+/** 按引用移除等待者；已不在队列时静默返回，避免 indexOf 为 -1 时误删队尾。 */
+function removeWaiter(list, waiter) {
+  const index = list.indexOf(waiter)
+  if (index >= 0) list.splice(index, 1)
 }
 
 function matchMessage(message, match) {

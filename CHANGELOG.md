@@ -18,6 +18,8 @@
 - peer 记录 `send_group_forward_msg` / `send_private_forward_msg` 的 messages，便于断言合并转发
 - 新增 `unit.log`（pnpm test 完整输出），补契约中的 unit 统计口径、场景顺序、meta.fresh 限制说明
 - reusable workflow 新增显式 `platforms` 输入（默认全平台）；缩减矩阵在 env/日志中标记 `reduced`
+- peer 并发等待者改为「一条消息/动作只被领取一次」，条件重叠时不再重复命中同一条回复；补并发与 `close()` 清理测试
+- harness 检出不再退回 `github.ref`（那是调用方 ref）；`env.json` 的 `ci.workflow_sha` 改为实际检出目录的 commit
 
 ### 数据缓存与子模块（未发布）
 
