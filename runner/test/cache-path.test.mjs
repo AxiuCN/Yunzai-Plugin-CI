@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import path from "node:path"
-import { resolveDataCachePath } from "../lib/cache-path.mjs"
+import { dataCachePathString, resolveDataCachePath } from "../lib/cache-path.mjs"
 
 const workspace = path.resolve("/tmp/ci")
 
@@ -22,6 +22,17 @@ test("拒绝 ..", () => {
   assert.throws(
     () => resolveDataCachePath({ workspace, pluginDir: "../x", dataPath: "data" }),
     /不能包含/,
+  )
+})
+
+test("规范化缓存路径字符串：去掉 . 段、统一 /", () => {
+  assert.equal(
+    dataCachePathString({ pluginDir: ".", dataPath: "tool/x/data" }),
+    "plugin/tool/x/data",
+  )
+  assert.equal(
+    dataCachePathString({ pluginDir: "./sub", dataPath: "./tool\\x\\data" }),
+    "plugin/sub/tool/x/data",
   )
 })
 

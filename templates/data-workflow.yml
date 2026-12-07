@@ -4,12 +4,16 @@
 # 与 CI 的区别：只装环境 + 跑插件自己的数据脚本，不启动 bot、不跑测试。
 # 契约见 Yunzai-Plugin-CI 的 docs/契约.md 第 9 节。
 #
-# 缓存闭环（三处路径必须对上）：
+# 缓存闭环：
 #   1. Restore 恢复到 checkout 的 plugin/<数据目录>；
-#   2. runner 把整个插件复制到 <work>/framework/plugins/<包名>，恢复的数据随之进入安装副本；
-#   3. 脚本在安装副本里就地更新数据，并把绝对路径写进 data-meta.json 的 path；
-#   4. Save 存的就是元数据里的 path（必须在 $RUNNER_TEMP/ci-data 下，--keep 保住）；
-#   5. 下一轮回到第 1 步 —— 存的是安装副本，恢复到的是 checkout，靠第 2 步的复制接上。
+#   2. runner 把插件复制到 <work>/framework/plugins/<包名>，恢复的数据随之进入安装副本；
+#   3. 脚本在安装副本里就地更新数据；
+#   4. runner 按 --data-path 把安装副本的数据目录**回写**到 checkout；
+#   5. Save 存的仍是 plugin/<数据目录>，与第 1 步逐字一致。
+#
+# 为什么必须回写：GitHub Actions Cache 的 version 由路径字符串参与哈希，
+# 「存安装副本、恢复到 checkout」会得到两个不同 version，缓存永远命中不了；
+# plugin/./x 与 plugin/x 也算两个不同路径。
 name: Plugin Data
 
 on:
@@ -52,6 +56,8 @@ jobs:
           path: plugin/${{ env.DATA_DIR }}
           key: data-v1-probe-${{ github.run_id }}
           restore-keys: data-v1-
+          # 与 Save 保持一致；否则 Windows 侧多一个 "windows-only" 盐，命中不了
+          enableCrossOsArchive: true
 
       - name: Checkout CI harness
         uses: actions/checkout@v7
@@ -68,6 +74,7 @@ jobs:
             --plugin-dir "$GITHUB_WORKSPACE/plugin" \
             --profile ci/profile.data.mjs \
             --script ci/build-data.mjs \
+            --data-path "$DATA_DIR" \
             --work-dir "$WORK_DIR" \
             --keep
 
@@ -75,28 +82,23 @@ jobs:
         id: meta
         shell: bash
         run: |
-          # 版本口径在插件侧：脚本自己写 data-meta.json（key / path / changed）
+          # key 与「内容有没有变」仍由插件自己的脚本决定，公共侧不解释数据
           node -e '
             const fs = require("fs")
-            const path = require("path")
-            const work = process.env.WORK_DIR
-            const meta = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, "data-meta.json"), "utf8"))
-            if (!meta.key || !meta.path) throw new Error("data-meta.json 缺 key 或 path")
-            const abs = path.resolve(meta.path)
-            if (!abs.startsWith(path.resolve(work) + path.sep)) {
-              throw new Error("数据路径不在 work dir 内，--keep 之后会被删掉：" + abs)
-            }
-            for (const [k, v] of Object.entries({ key: meta.key, path: abs, changed: String(meta.changed) })) {
+            const meta = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/data-meta.json", "utf8"))
+            if (!meta.key) throw new Error("data-meta.json 缺 key")
+            for (const [k, v] of Object.entries({ key: meta.key, changed: String(meta.changed) })) {
               fs.appendFileSync(process.env.GITHUB_OUTPUT, k + "=" + v + "\n")
             }
           '
-
       - name: Save data
         if: steps.meta.outputs.changed == 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
-          path: ${{ steps.meta.outputs.path }}
+          # 与 Restore 逐字一致，否则 cache version 不同、命中不了
+          path: plugin/${{ env.DATA_DIR }}
+          enableCrossOsArchive: true
           key: ${{ steps.meta.outputs.key }}
 
       - name: Upload logs

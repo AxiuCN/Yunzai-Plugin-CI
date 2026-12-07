@@ -37,7 +37,9 @@
 - 脚本输出改为逐块写入 `logs/data.log`（`capture: false`，不在内存累积），超时/异常被杀也保留已产出部分
 - `--script` 校验补符号链接：跟随链接后仍须在插件目录内
 - data 模式注入 `CI_INSTALLED_PLUGIN` / `CI_PLUGIN_SOURCE` / `CI_WORK_DIR` / `CI_LOGS_DIR`
-- `templates/data-workflow.yml` 重写：明确「恢复在 checkout、脚本写安装副本、保存用 work dir 内绝对路径」的缓存闭环，并在读元数据时校验路径
+- `data` 模式新增 `--data-path`：脚本成功后把安装副本里的数据目录回写到插件源目录，供 workflow 保存缓存
+- `templates/data-workflow.yml` 重写：恢复与保存都用 `plugin/<数据目录>`，靠 `--data-path` 回写形成闭环
+- 修复缓存 version 不一致：Cache 的 version 由路径字符串参与哈希，`plugin/./x` 与 `plugin/x`、安装副本绝对路径与 checkout 相对路径都算不同条目；`validate-cache-path.mjs` 改为输出规范字符串，reusable workflow 用该输出做恢复路径
 
 ### 数据缓存与子模块（未发布）
 

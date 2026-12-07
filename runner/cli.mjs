@@ -31,6 +31,7 @@ import { writeEnv } from "./lib/env.mjs"
 import { ContractError, EnvironmentError, TestFailure } from "./lib/errors.mjs"
 import { runCommand } from "./lib/process.mjs"
 import { resolveDataScript } from "./lib/data-script.mjs"
+import { assertDataPath, syncDataBack } from "./lib/data-sync.mjs"
 import {
   createDataResults,
   finishDataResults,
@@ -383,10 +384,12 @@ async function runDataMaintenance() {
     const sourceDir = path.join(pluginDir, profile.plugin.dir || ".")
     const pluginName = readPackageName(sourceDir)
     const script = resolveDataScript({ pluginDir: sourceDir, script: args.script })
+    const dataPath = args["data-path"] ? assertDataPath(args["data-path"]).join("/") : null
     results = createDataResults({
       plugin: { name: pluginName, commit: process.env.GITHUB_SHA || null },
       script: script.relative,
     })
+    results.data.path = dataPath
     log.info(`[data] 插件：${pluginDir}`)
     log.info(`[data] 脚本：${script.relative}`)
 
@@ -476,6 +479,15 @@ async function runDataMaintenance() {
       log: chunk => process.stdout.write(chunk),
     })
     const ms = Date.now() - started
+    if (run.code === 0 && dataPath) {
+      syncDataBack({
+        installedPlugin,
+        sourceDir,
+        dataPath,
+        log: message => log.info(String(message).trim()),
+      })
+      results.data.synced = true
+    }
     finishDataResults(results, { code: run.code, ms })
     log.info(`[data] exit=${run.code} 耗时 ${ms}ms`)
     if (run.code !== 0 || results.script.timedOut) {

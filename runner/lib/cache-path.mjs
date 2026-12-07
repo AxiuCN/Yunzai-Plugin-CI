@@ -8,6 +8,25 @@ function assertRelative(name, value) {
   if (parts.includes("..")) throw new ContractError(`${name} 不能包含 ..：${value}`)
 }
 
+function normalizeSegments(value) {
+  return String(value)
+    .split(/[\\/]+/)
+    .filter(segment => segment && segment !== ".")
+}
+
+/**
+ * 缓存路径的规范字符串（相对 workspace，用 / 分隔，去掉 "." 段）。
+ *
+ * GitHub Actions Cache 的 version 由「路径字符串原样」参与 sha256：
+ * `plugin/./data` 与 `plugin/data` 是两个不同的缓存条目。保存与恢复必须逐字一致，
+ * 所以这里统一产出唯一写法。
+ */
+export function dataCachePathString({ pluginDir, dataPath }) {
+  assertRelative("plugin-dir", pluginDir)
+  assertRelative("data-cache-path", dataPath)
+  return ["plugin", ...normalizeSegments(pluginDir), ...normalizeSegments(dataPath)].join("/")
+}
+
 /**
  * 计算并校验数据缓存路径，必须落在 <workspace>/plugin 内。
  */

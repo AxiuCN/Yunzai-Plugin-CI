@@ -7,3 +7,4 @@ test/.test-tmp/
 logs/
 .DS_Store
 Thumbs.db
+fixtures/plugin-data/ci-out/

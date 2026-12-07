@@ -12,6 +12,7 @@ export function createDataResults({ plugin, script, env = null }) {
     plugin: plugin || {},
     env,
     script: { path: script, code: null, ms: 0, timedOut: false },
+    data: { path: null, synced: false },
     ok: false,
   }
 }

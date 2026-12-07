@@ -155,6 +155,7 @@ jobs:
           node runner/cli.mjs data \
             --plugin-dir fixtures/plugin-data \
             --script ci/build.mjs \
+            --data-path ci-out \
             --work-dir "$RUNNER_TEMP/ci-data" \
             --skip-install \
             --keep
@@ -173,6 +174,9 @@ jobs:
               throw new Error("脚本 cwd 不是安装后的插件目录：" + m.cwd)
             }
             if (m.env.installed !== m.cwd) throw new Error("CI_INSTALLED_PLUGIN 与 cwd 不一致")
+            if (r.data.path !== "ci-out" || r.data.synced !== true) throw new Error("数据未回写")
+            const back = path.join(process.cwd(), "fixtures", "plugin-data", "ci-out", "marker.json")
+            if (!fs.existsSync(back)) throw new Error("回写后 checkout 缺少数据：" + back)
             const dataLog = fs.readFileSync(path.join(dir, "logs", "data.log"), "utf8")
             if (!dataLog.includes("[fixture] build ok")) throw new Error("data.log 没有脚本输出")
             console.log("data mode OK")

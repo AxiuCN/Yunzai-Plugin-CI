@@ -105,14 +105,17 @@ jobs:
         shell: bash
         run: echo "sha=$(git -C .ci-harness rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Validate data cache path
+      - name: Resolve data cache path
+        id: datacache
         if: inputs.data-cache-key != '' && inputs.data-cache-path != ''
         shell: bash
         env:
           WORKSPACE: ${{ github.workspace }}
           PLUGIN_DIR: ${{ inputs.plugin-dir }}
           DATA_CACHE_PATH: ${{ inputs.data-cache-path }}
-        run: node .ci-harness/runner/validate-cache-path.mjs
+        # 输出规范化的相对路径（无 "." 段）：cache version 由路径字符串参与哈希，
+        # 消费者保存时必须用同一个字符串，否则恢复永远不命中。
+        run: echo "path=$(node .ci-harness/runner/validate-cache-path.mjs)" >> "$GITHUB_OUTPUT"
 
       - name: Restore plugin data
         id: restore-data
@@ -120,9 +123,11 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@v6
         with:
-          path: plugin/${{ inputs.plugin-dir }}/${{ inputs.data-cache-path }}
+          path: ${{ steps.datacache.outputs.path }}
           key: ${{ inputs.data-cache-key }}
           fail-on-cache-miss: false
+          # version 里 Windows 会多一个 "windows-only" 盐；打开后三平台共用同一版本
+          enableCrossOsArchive: true
 
       - name: Drop partial data
         if: steps.restore-data.outcome == 'failure'
