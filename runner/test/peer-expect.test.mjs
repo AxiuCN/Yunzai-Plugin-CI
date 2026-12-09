@@ -77,6 +77,22 @@ test("expectAction 能匹配已记录动作", async () => {
   assert.equal(action.action, "get_group_info")
 })
 
+test("连接失败会退避重试，窗口用完才报错", async () => {
+  const logs = []
+  const peer = new OneBotPeer({
+    url: "ws://127.0.0.1:1/OneBotv11",
+    identity: normalizeIdentity({}),
+    log: message => logs.push(String(message)),
+    expectTimeout: 1000,
+  })
+  await assert.rejects(
+    peer.connect({ timeout: 1000, retryWindow: 600, retryInterval: 150 }),
+    /peer 连接失败（\d+ 次/,
+  )
+  const attempts = logs.filter(line => line.includes("connect #")).length
+  assert.ok(attempts >= 3, `应至少重试 3 次，实际 ${attempts} 次：${logs.join(" | ")}`)
+})
+
 test("并发两个等待者：一条消息只被领取一次，第二条等不到", async () => {
   const peer = makePeer()
   const first = peer.expectGroupReply({ group: "200000001", match: /成功/, timeout: 300 })

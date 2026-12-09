@@ -43,18 +43,57 @@ export class OneBotPeer {
     this.closed = false
   }
 
-  async connect({ timeout = 180000 } = {}) {
-    this.connectAttempts = (this.connectAttempts || 0) + 1
-    this.log?.(`[peer] connect #${this.connectAttempts} → ${this.url}`)
-    await new Promise((resolve, reject) => {
+  /**
+   * 连接并握手。
+   *
+   * 框架先监听 2536、再注册 OneBot 适配器路径，两者之间有几百毫秒窗口
+   * （Windows 上插件多时更明显）。首次连接失败只代表“适配器还没挂上”，
+   * 不代表环境坏了，所以在 retryWindow 内退避重试；整段窗口用完才算环境失败。
+   */
+  async connect({ timeout = 15000, retryWindow = 60000, retryInterval = 500 } = {}) {
+    const deadline = Date.now() + retryWindow
+    let lastError = null
+    for (;;) {
+      this.closed = false
+      this.connectAttempts = (this.connectAttempts || 0) + 1
+      const attempt = this.connectAttempts
+      this.log?.(`[peer] connect #${attempt} → ${this.url}`)
+      try {
+        await this.connectOnce({ timeout, attempt })
+        return this
+      } catch (error) {
+        lastError = error
+        this.log?.(`[peer] 第 #${attempt} 次连接失败：${error?.message || error}`)
+        this.ws = null
+        this.closed = false
+        if (Date.now() >= deadline) break
+        await new Promise(resolve => setTimeout(resolve, retryInterval))
+      }
+    }
+    throw new TestFailure(
+      `peer 连接失败（${this.connectAttempts} 次，${retryWindow}ms 内未就绪）：${lastError?.message || "未知错误"}`,
+    )
+  }
+
+  connectOnce({ timeout, attempt }) {
+    return new Promise((resolve, reject) => {
       const ws = new WebSocket(this.url)
       this.ws = ws
+      let settled = false
       const timer = setTimeout(() => {
-        reject(new TestFailure(`peer 连接超时：${this.url}`))
+        settle(() => reject(new TestFailure(`peer 连接超时：${this.url}`)))
+        try {
+          ws.close()
+        } catch {}
       }, timeout)
-      ws.addEventListener("open", () => {
+      const settle = fn => {
+        if (settled) return
+        settled = true
         clearTimeout(timer)
-        this.log?.(`[peer] open #${this.connectAttempts} same=${this.ws === ws}`)
+        fn()
+      }
+      ws.addEventListener("open", () => {
+        this.log?.(`[peer] open #${attempt}`)
         this.sendRaw({
           post_type: "meta_event",
           meta_event_type: "lifecycle",
@@ -63,14 +102,28 @@ export class OneBotPeer {
           time: Math.floor(Date.now() / 1000),
         })
         this.record({ dir: "out", kind: "meta", payload: { lifecycle: "connect" } })
-        resolve()
+        settle(() => resolve())
       })
       ws.addEventListener("message", event => this.onRaw(event.data))
       ws.addEventListener("error", event => {
-        clearTimeout(timer)
-        reject(new TestFailure(`peer 连接错误：${event?.message || "WebSocket error"}`))
+        settle(() => reject(new TestFailure(`peer 连接错误：${event?.message || "WebSocket error"}`)))
+        try {
+          ws.close()
+        } catch {}
       })
       ws.addEventListener("close", event => {
+        if (!settled) {
+          settle(() =>
+            reject(
+              new TestFailure(
+                `peer 连接关闭（code=${event.code}, reason=${event.reason || "无"}）`,
+              ),
+            ),
+          )
+          return
+        }
+        // 建连之后的断开：让等待者立刻失败，不再干等超时
+        if (this.ws !== ws) return
         this.closed = true
         const error = new TestFailure(
           `peer 连接关闭（code=${event.code}, reason=${event.reason || "无"}）`,
@@ -87,7 +140,6 @@ export class OneBotPeer {
         }
       })
     })
-    return this
   }
 
   async waitReady({ timeout = 120000 } = {}) {

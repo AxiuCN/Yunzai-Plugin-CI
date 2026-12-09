@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 修复（未发布）
+
+- peer 连接改为退避重试：默认 60s 窗口内每 500ms 重连，覆盖「框架先监听 2536、后注册 OneBot 适配器」之间的窗口；窗口用完才判环境失败（此前首次连接失败即判死，Windows 上慢启动会误伤）
+
 ### 平台矩阵调整（未发布）
 
 - **macOS 改为 opt-in**：默认矩阵 `ubuntu-latest` / `windows-latest` × Node 24/26 = 4 个 job；显式传 `macos-latest` 仍可跑，但排队与超时自担
