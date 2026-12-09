@@ -1,7 +1,6 @@
 # Yunzai-Plugin-CI
 
-为 AxiuCN 旗下 [TRSS-Yunzai](https://github.com/TimeRainStarSky/Yunzai) 插件提供统一的真实环境 CI：
-真实框架、真实 OneBot v11 协议交互、Linux + Windows × Node 24/26 四组合。
+TRSS-Yunzai v3 插件统一 CI Harness： 真实框架、真实 OneBot v11 协议交互、Ubuntu/Windows/MacOS × Node 24/26。默认Ubuntu/Windows × Node 24/26，MacOS 可选。
 
 ## 现状
 
