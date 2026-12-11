@@ -35,7 +35,7 @@
 | Redis | Linux：apt；Windows：与官方安装器同源的 `zkteco-home/redis-windows` |
 | Windows 运行时 | 官方 Node win-x64 + `zkteco-home/redis-windows`（与 [Yunzai-Windows-Installer](https://github.com/TimeRainStarSky/Yunzai-Windows-Installer) 同源；v1 不装 MSYS2） |
 | Actions | 第一方 action 用 `@v7` major（按用户要求） |
-| 消费者引用 | Reusable Workflow 用 `@main`（最新），**不写 commit SHA / tag**；更新只改公共仓库一次。需要稳定闸门时可改 `@v1` |
+| 消费者引用 | Reusable Workflow 用 `@main`（最新），**不写 commit SHA / tag**；更新只改公共仓库一次。**不打 tag、不开分支保护**（用户决定），推上去即生效 |
 | Secrets | 默认矩阵零 secrets；live 测试拆独立 workflow + environment 审批 |
 | 本地一键跑 | **不提供**（按用户要求） |
 
@@ -82,7 +82,9 @@
 **边界**
 
 8. **公共侧与插件侧职责分清** — 公共侧只提供环境与交互能力，不承载业务断言与数据。
-9. **公共 CI 变更必须可追溯** — 消费者统一用 `@main`（用户决定：能 latest 就 latest，避免逐个改 CI）；每次运行记录 `workflow_ref` 与实际解析到的 commit；变更写 CHANGELOG，破坏性变更单独通知或开稳定通道 `v1`。
+9. **公共 CI 变更必须可追溯** — 消费者统一用 `@main`（用户决定：能 latest 就 latest，避免逐个改 CI）；每次运行记录 `workflow_ref` 与实际解析到的 commit；变更写 CHANGELOG，破坏性变更单独通知。不提供 tag / 稳定通道，推坏靠修复或回滚。
+
+    > 发布通道由用户决定：`main` 直推、无 tag、无分支保护。self-test 在 push 后跑，属「事后告警」而非「事前门禁」，红了必须当场修或回滚。
 10. **失败留证据、跑完必清理** — 日志/制品可获取；进程、端口、临时目录必须回收。
 
 **仓库自身**

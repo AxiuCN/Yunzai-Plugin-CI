@@ -129,6 +129,20 @@ export async function waitForRedis({ host = "127.0.0.1", port, timeout = 30000 }
   throw new EnvironmentError(`Redis 未在 ${timeout}ms 内就绪：${lastError?.message || ""}`)
 }
 
+async function redisProcessId({ host = "127.0.0.1", port }) {
+  const client = new RespClient({ host, port })
+  try {
+    await client.connect(3000)
+    const info = await client.command("INFO", "server")
+    const match = String(info).match(/process_id:(\d+)/)
+    return match ? Number(match[1]) : null
+  } catch {
+    return null
+  } finally {
+    await client.close()
+  }
+}
+
 export async function startRedis({ port, workDir, logFile }) {
   const binary = resolveRedisBinary()
   const dir = path.join(workDir, "redis")
@@ -154,10 +168,21 @@ export async function startRedis({ port, workDir, logFile }) {
     child.kill()
     throw error
   }
+  // 预检与绑定之间仍有竞态：端口上应答的可能不是刚起的这个实例。
+  // 对别人的 Redis 跑测试、收尾时再 SHUTDOWN，等于毁掉本机正在用的数据。
+  const owner = await redisProcessId({ port })
+  if (owner !== null && owner !== child.pid) {
+    child.kill()
+    throw new EnvironmentError(
+      `Redis 端口 ${port} 上应答的是别的实例（pid=${owner}，本次启动 pid=${child.pid}），拒绝继续`,
+    )
+  }
   return child
 }
 
 export async function stopRedis({ port, child }) {
+  // 只关自己 spawn 且仍存活的实例：child 缺省或已退出时，端口上可能是别人的 Redis
+  if (!child || child.exitCode !== null || child.signalCode !== null) return
   try {
     const client = new RespClient({ port })
     await client.connect(2000)

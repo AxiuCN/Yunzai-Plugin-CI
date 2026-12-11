@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process"
 import net from "node:net"
 import fs from "node:fs"
 import path from "node:path"
+import { EnvironmentError } from "./errors.mjs"
 
 function quote(value) {
   const str = String(value)
@@ -231,6 +232,36 @@ export function waitPort({ port, host = "127.0.0.1", timeout = 120000 }) {
     }
     attempt()
   })
+}
+
+/** 端口是否已有服务在监听：连得上即视为占用。 */
+export function isPortListening({ port, host = "127.0.0.1", timeout = 1000 }) {
+  return new Promise(resolve => {
+    const socket = net.connect({ host, port })
+    let settled = false
+    const done = occupied => {
+      if (settled) return
+      settled = true
+      socket.destroy()
+      resolve(occupied)
+    }
+    socket.setTimeout(timeout, () => done(false))
+    socket.once("connect", () => done(true))
+    socket.once("error", () => done(false))
+  })
+}
+
+/**
+ * 启动前预检：端口必须空闲。
+ * 不预检的话，端口上已有的 Redis 会被「借用」跑完（还判绿），
+ * 收尾时的 SHUTDOWN / `/exit` 关掉的是别人的实例。
+ */
+export async function assertPortFree({ port, host = "127.0.0.1", label, flag }) {
+  if (!(await isPortListening({ port, host }))) return
+  throw new EnvironmentError(
+    `${label} 端口已被占用：${host}:${port}\n` +
+      `本机可能已有 Redis / 机器人在跑；换一个 --${flag}，或先停掉占用该端口的进程`,
+  )
 }
 
 export function copyDir(src, dest, { exclude = [] } = {}) {

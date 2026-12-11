@@ -29,7 +29,8 @@ import {
 } from "./lib/results.mjs"
 import { writeEnv } from "./lib/env.mjs"
 import { ContractError, EnvironmentError, TestFailure } from "./lib/errors.mjs"
-import { runCommand } from "./lib/process.mjs"
+import { runCommand, assertPortFree } from "./lib/process.mjs"
+import { prepareWorkDir, removeWorkDir } from "./lib/workdir.mjs"
 import { resolveDataScript } from "./lib/data-script.mjs"
 import { assertDataPath, syncDataBack } from "./lib/data-sync.mjs"
 import {
@@ -78,12 +79,16 @@ async function runTests() {
     throw new ContractError(`插件目录缺少 package.json：${pluginDir}`)
   }
   const workDir = path.resolve(args["work-dir"] || path.join(os.tmpdir(), "yunzai-ci-work"))
+  // 必须在写任何日志之前校验：拒绝的目录一个字节都不碰
+  prepareWorkDir(workDir)
   const logsDir = path.join(workDir, "logs")
   fs.mkdirSync(logsDir, { recursive: true })
   const logFile = path.join(logsDir, "runner.log")
   const log = createLogger({ file: logFile })
-  const port = numberArg("port", 2536)
-  const redisPort = numberArg("redis-port", 6379)
+  // 本地默认避开 TRSS / Redis 的生产端口（2536 / 6379），免得撞上本机正在跑的实例；
+  // 云端 workflow 显式传 2536 / 6379，独立 VM 上不冲突。
+  const port = numberArg("port", 25360)
+  const redisPort = numberArg("redis-port", 63790)
   const keep = Boolean(args.keep) || process.env.CI_KEEP === "1"
   const startedAt = Date.now()
 
@@ -116,6 +121,8 @@ async function runTests() {
       `平台矩阵：${platformLabel}${reducedMatrix ? "（reduced matrix，非默认两平台）" : ""}${extendedMatrix ? "（extended，含 macOS）" : ""}`,
     )
 
+    await assertPortFree({ port, label: "机器人", flag: "port" })
+    await assertPortFree({ port: redisPort, label: "Redis", flag: "redis-port" })
     redisChild = await startRedis({
       port: redisPort,
       workDir,
@@ -348,9 +355,7 @@ async function runTests() {
     log.info(`耗时：${Date.now() - startedAt}ms`)
     if (!keep) {
       await new Promise(resolve => setTimeout(resolve, 300))
-      try {
-        fs.rmSync(workDir, { recursive: true, force: true })
-      } catch {}
+      removeWorkDir(workDir, { log: message => log.info(message) })
     } else {
       log.info(`保留工作目录：${workDir}`)
     }
@@ -368,6 +373,7 @@ async function runDataMaintenance() {
     throw new ContractError(`插件目录缺少 package.json：${pluginDir}`)
   }
   const workDir = path.resolve(args["work-dir"] || path.join(os.tmpdir(), "yunzai-ci-data"))
+  prepareWorkDir(workDir)
   const logsDir = path.join(workDir, "logs")
   fs.mkdirSync(logsDir, { recursive: true })
   const log = createLogger({ file: path.join(logsDir, "runner.log") })
@@ -507,9 +513,7 @@ async function runDataMaintenance() {
     log.info(`耗时：${Date.now() - startedAt}ms`)
     if (!keep) {
       await new Promise(resolve => setTimeout(resolve, 300))
-      try {
-        fs.rmSync(workDir, { recursive: true, force: true })
-      } catch {}
+      removeWorkDir(workDir, { log: message => log.info(message) })
     } else {
       log.info(`保留工作目录：${workDir}`)
     }
@@ -541,6 +545,9 @@ async function redisVersion(port) {
 
 
 main().catch(error => {
-  console.error(error)
+  // 契约 / 环境错误是给用户看的结论，不打整段堆栈；其余（代码 bug）保留堆栈
+  if (error instanceof ContractError) console.error(`契约错误：${error.message}`)
+  else if (error instanceof EnvironmentError) console.error(`环境错误：${error.message}`)
+  else console.error(error)
   process.exit(exitCodeOf(error, "contract"))
 })
