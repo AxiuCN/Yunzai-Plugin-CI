@@ -4,16 +4,22 @@ import fs from "node:fs"
 import path from "node:path"
 import { EnvironmentError } from "./errors.mjs"
 
+/** 仅 `shell: true` 时使用：给参数加引号，避免空格与引号破坏命令行。 */
 function quote(value) {
   const str = String(value)
-  if (str === "") return '""'
-  return /[\s"]/.test(str) ? `"${str.replaceAll('"', '\\"')}"` : str
+  if (process.platform === "win32") return `"${str.replaceAll('"', '""')}"`
+  return /[^\w@%+=:,./-]/.test(str) ? `'${str.replaceAll("'", "'\\''")}'` : str
 }
 
+/**
+ * 执行命令。**默认不经过 shell**：Windows 上拼字符串执行会让 `&`、`|`、`^`、`<`、`>`
+ * 被 cmd.exe 当成控制符（分支名 `feature&fix` 会被截成两条命令），参数改为数组直传则不存在这个问题。
+ * 只有 `pnpm` 这类 `.cmd` 脚本需要 `shell: true`（Node 不允许直接 spawn .cmd）。
+ */
 export function runCommand(command, args = [], options = {}) {
-  const { cwd, env, timeout = 0, log, logFile, capture = true } = options
-  const useShell = process.platform === "win32"
-  const shellCommand = `${quote(command)} ${args.map(quote).join(" ")}`
+  const { cwd, env, timeout = 0, log, logFile, capture = true, shell = false } = options
+  const useShell = Boolean(shell)
+  const shellCommand = useShell ? `${quote(command)} ${args.map(quote).join(" ")}` : null
   const child = spawn(useShell ? shellCommand : command, useShell ? [] : args, {
     cwd,
     env: { ...process.env, ...env },

@@ -133,15 +133,18 @@ jobs:
       - name: Drop partial data
         if: steps.restore-data.outcome == 'failure'
         shell: bash
-        # 输入只经 env 传入：GitHub 的表达式替换是纯文本，直接写进 run 会让
-        # $(...) / 反引号在双引号内仍被 shell 展开；env 的值不再参与语法解析。
+        # 用 datacache 步骤输出的规范路径（已把反斜杠统一成 /、去掉 . 段）：
+        # 直接用原始输入拼接，在 Linux 上遇到反斜杠分隔会删不掉真正要删的目录。
+        # 值经 env 传入，不参与 shell 语法解析。
         env:
-          PLUGIN_DIR: ${{ inputs.plugin-dir }}
-          DATA_CACHE_PATH: ${{ inputs.data-cache-path }}
+          CANONICAL: ${{ steps.datacache.outputs.path }}
         run: |
           echo "::warning::数据缓存恢复失败，本次按无数据运行"
-          target="plugin/$PLUGIN_DIR/$DATA_CACHE_PATH"
-          rm -rf -- "$target"
+          if [ -z "$CANONICAL" ]; then
+            echo "::error::没有拿到规范化的缓存路径，拒绝删除"
+            exit 1
+          fi
+          rm -rf -- "$CANONICAL"
 
       - name: Setup Node
         uses: actions/setup-node@v7

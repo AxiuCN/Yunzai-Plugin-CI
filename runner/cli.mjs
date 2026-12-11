@@ -12,6 +12,7 @@ import {
   writeConfigs,
   writePluginConfig,
   resolveProfileEnv,
+  pluginDirName,
   appendBuiltDependencies,
   sanitizeWorkspaceConfig,
   installDependencies,
@@ -204,12 +205,14 @@ async function runTests() {
 
     const sourceDir = path.join(pluginDir, profile.plugin.dir || ".")
     const pluginName = readPackageName(sourceDir)
-    // 默认装到 package.json 的 name；plugins.json 的 name 与仓库目录名不同时用 installDir 覆盖
-    const pluginDirName = (profile.plugin.installDir || pluginName).replace(/[^A-Za-z0-9._-]/g, "__")
+    // 默认装到 package.json 的 name；与仓库目录名不同时用 installDir 覆盖。两者都要过段名校验
+    const installName = pluginDirName(profile.plugin.installDir || pluginName, {
+      source: "插件包名",
+    })
     const installedPlugin = copyPlugin({
       source: sourceDir,
       frameworkDir,
-      name: pluginDirName,
+      name: installName,
     })
     log.info(`插件已复制到 ${installedPlugin}`)
 
@@ -299,6 +302,7 @@ async function runTests() {
           cwd: installedPlugin,
           timeout: 10 * 60 * 1000,
           env: profileEnv,
+          shell: process.platform === "win32",
         })
       } catch (error) {
         // 超时被杀 / 起不来：照样记一条失败并写结果，不让整轮「无报告」结束
@@ -532,7 +536,7 @@ async function runDataMaintenance() {
     const installedPlugin = copyPlugin({
       source: sourceDir,
       frameworkDir,
-      name: (profile.plugin.installDir || pluginName).replace(/[^A-Za-z0-9._-]/g, "__"),
+      name: pluginDirName(profile.plugin.installDir || pluginName, { source: "插件包名" }),
     })
     log.info(`插件已复制到 ${installedPlugin}`)
 

@@ -67,8 +67,25 @@ export function readPackageName(dir) {
   }
 }
 
+/**
+ * 插件安装目录名：只留安全字符，并拒绝 `.` / `..` / 空 / 以点开头。
+ * 包名或 installDir 来自仓库内容，拼接后 `plugins/..` 会指到 frameworkDir，
+ * 而 copyPlugin 会先递归删掉目标目录——那是删库级别的误伤。
+ */
+export function pluginDirName(value, { source = "插件包名" } = {}) {
+  const name = String(value ?? "").replace(/[^A-Za-z0-9._-]/g, "__")
+  if (!name || name === "." || name === ".." || name.startsWith(".")) {
+    throw new ContractError(
+      `${source}不能作为插件目录名：${value}；请在 ci/profile.mjs 里写合法的 plugin.installDir`,
+    )
+  }
+  return name
+}
+
 export function copyPlugin({ source, frameworkDir, name }) {
-  const target = path.join(frameworkDir, "plugins", name)
+  // 二道保险：即便调用方漏了校验，也不让目标目录指到 plugins/ 之外
+  const safeName = pluginDirName(name, { source: "插件目录名" })
+  const target = path.join(frameworkDir, "plugins", safeName)
   fs.rmSync(target, { recursive: true, force: true })
   copyDir(source, target, {
     exclude: [".git", "node_modules", ".dsh", ".ci-harness", "test/.test-tmp", ".test-tmp", "docs/private"],
@@ -102,7 +119,8 @@ export async function installDependencies({ frameworkDir, log }) {
     return await runOrThrow(
       "pnpm",
       ["install", "--no-frozen-lockfile", "--reporter=append-only"],
-      { cwd: frameworkDir, log, timeout: INSTALL_TIMEOUT },
+      // pnpm 在 Windows 上是 .cmd，只能经 shell 执行；参数是固定字面量，不拼用户输入
+      { cwd: frameworkDir, log, timeout: INSTALL_TIMEOUT, shell: process.platform === "win32" },
     )
   } catch (error) {
     if (error?.timedOut) {

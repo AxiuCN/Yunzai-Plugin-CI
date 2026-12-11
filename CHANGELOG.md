@@ -4,6 +4,9 @@
 
 ### 修复（未发布）
 
+- **命令执行默认不经过 shell**：Windows 上也改为参数数组直传，`&` `|` `^` 不再被 `cmd.exe` 解释（分支名 `feature&fix` 曾被截成两条命令）；只有 `pnpm` 这类 `.cmd` 显式 `shell: true`
+- **插件安装目录名做安全校验**：`package.json` 的 `name` 与 `plugin.installDir` 都必须是非 `.`/`..`/非空、不以点开头的单段名；此前包名写成 `..` 会让 `copyPlugin` 递归删掉框架目录
+- `Drop partial data` 改用规范化路径（`datacache` 步骤的输出），不再拿原始输入拼接
 - **Windows Redis 增加 sha256 校验**：期望值写死在 workflow，不匹配即失败（此前只记录不校验）
 - **自测补齐覆盖**：新增 `port-conflict`（H1 的云端守卫）、`crash`、`unknown-action` 三个 job；`negative` 不再只比退出码，改为断言 `results.json` 的失败场景与原因，并扩到 Node 24/26 两代；`timeout-isolation` 扩到 Windows；所有 job 补 `timeout-minutes`
 - **框架基线**：新增 `.github/framework-baseline.txt`，push/PR 的 smoke 跑「最近一次通过自测的 TRSS commit」，定时任务跑最新 main 抓上游漂移；基线人工更新

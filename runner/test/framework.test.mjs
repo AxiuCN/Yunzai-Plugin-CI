@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { resolveProfileEnv, writePluginConfig } from "../lib/framework.mjs"
+import { resolveProfileEnv, writePluginConfig, pluginDirName, copyPlugin } from "../lib/framework.mjs"
 import { ContractError } from "../lib/errors.mjs"
 
 const vars = {
@@ -62,4 +62,30 @@ test("pluginConfig 复制 yaml 并替换占位符", () => {
 
 test("pluginConfig 没配置时什么都不做", () => {
   assert.equal(writePluginConfig({ installedPlugin: "/nowhere", profile: {}, vars }), null)
+})
+test("不安全的包名不能作为安装目录名", () => {
+  for (const bad of ["..", ".", "", ".hidden", "..."]) {
+    assert.throws(() => pluginDirName(bad), ContractError, `${bad} 应该被拒绝`)
+  }
+  assert.equal(pluginDirName("meta-plugin"), "meta-plugin")
+  assert.equal(pluginDirName("Axiu Plugin"), "Axiu__Plugin")
+})
+
+test("copyPlugin 拒绝指到 plugins/ 之外的目录名", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "yci-copy-"))
+  const frameworkDir = path.join(root, "framework")
+  const source = path.join(root, "source")
+  fs.mkdirSync(path.join(frameworkDir, "plugins"), { recursive: true })
+  fs.mkdirSync(source, { recursive: true })
+  fs.writeFileSync(path.join(source, "package.json"), "{}")
+  try {
+    assert.throws(
+      () => copyPlugin({ source, frameworkDir, name: ".." }),
+      (error) => error instanceof ContractError && /插件目录名/.test(error.message),
+    )
+    // 框架目录与 plugins/ 都还在，说明没有删到别处
+    assert.ok(fs.existsSync(path.join(frameworkDir, "plugins")))
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 })
