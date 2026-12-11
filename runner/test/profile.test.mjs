@@ -53,3 +53,29 @@ test("没有 profile 时用默认值，不报错", async () => {
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+test("没写 installDir 时为 null（默认按 package.json 的 name）", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yci-profile-"))
+  try {
+    const profile = await loadProfile({ pluginDir: dir })
+    assert.equal(profile.plugin.installDir, null)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("installDir 传路径分隔符按契约错误处理", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yci-profile-"))
+  try {
+    fs.mkdirSync(path.join(dir, "ci"), { recursive: true })
+    fs.writeFileSync(
+      path.join(dir, "ci/profile.mjs"),
+      `export default { schema: 1, plugin: { installDir: "a/b" } }`
+    )
+    await assert.rejects(
+      loadProfile({ pluginDir: dir }),
+      (error) => error instanceof ContractError && /installDir/.test(error.message),
+    )
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

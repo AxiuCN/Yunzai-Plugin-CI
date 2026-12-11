@@ -4,6 +4,16 @@
 
 ### 修复（未发布）
 
+- 修 `env.json` 的 `redis.sha256` 带前导 `\` 的问题：Git Bash 的 `sha256sum` 对含反斜杠的 Windows 路径会转义整行输出；workflow 去掉转义，runner 侧再归一化为 64 位十六进制（长度不对记 `null`）
+- profile 新增可选 `plugin.installDir`：装进 `plugins/` 的目录名可与 `package.json` 的 `name` 不同（默认仍取 name，行为不变）
+- **profile 支持 `env` 与 `pluginConfig`**：`env` 注入 bot 与单测进程（支持 `${APP_ROOT}` / `${PLUGIN_ROOT}` / `${PORT}` / `${REDIS_PORT}` / `${SELF_ID}` / `${MASTER_ID}` / `${WORK_DIR}` 占位），`pluginConfig` 覆盖插件自己的 `config/`；`companions[].submodules` 支持拉子模块
+- **clone / install 增加超时**：clone 与 submodule 5 分钟、`pnpm install` 15 分钟，超时按环境错误（2）报出并给出来源
+- **companion 按 ref 决定检出形态**：分支/标签用 `--branch`（不再一律游离 HEAD），只有 commit SHA 才 detach
+- **Redis 起不来立即失败**：可执行文件缺失时不再空等 30 秒（此前要等 `waitForRedis` 走完 30s 才报「未就绪」）；等待过程可取消
+- **Ctrl+C / SIGTERM / SIGBREAK 走同一套 teardown**：不再留下 Redis 与 bot 进程
+- peer 动作处理接住拒绝（连接关闭后再发会抛，Node 默认直接终止进程并跳过 teardown）；清理从未写入的 `pending` 死代码；`sendPrivateMessage` 不再发空文本段，两样都没给时直接报错
+- `env.json.chrome` 在 Windows 改为读可执行文件的版本资源（此前恒为 `null`）
+- `git clone` 加 `--quiet`，不再把进度行刷进 `runner.log`
 - **Windows Redis 固定 tag**：`zkteco-home/redis-windows@8.12.0`（此前 `--depth 1` 直接跟个人仓库 HEAD）；`env.json` 的 `redis` 增加 `source` / `commit` / `sha256`，三平台都记来源
 - **制品改为白名单上传**：只收 `results.json`、`env.json`、`runner.log`、`bot.log`、`unit.log`、`redis.log`、`peer-frames.jsonl`；PR（含 fork）保留 3 天、push 保留 7 天（此前一律 7 天、整个 `logs/` 打包）
 - **新增 Step Summary**（`runner/summary.mjs` + workflow 步骤）：结论、失败原因、跳过原因直接写在运行页；没有 `results.json` 时说明「环境阶段就失败」

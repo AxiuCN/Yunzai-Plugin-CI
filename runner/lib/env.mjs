@@ -11,20 +11,53 @@ function tryExec(command, args) {
   }
 }
 
+/** Windows 的可执行文件不向 stdout 打版本，只能读文件版本资源。 */
+function windowsFileVersion(file) {
+  const script = `(Get-Item -LiteralPath '${file.replaceAll("'", "''")}').VersionInfo.ProductVersion`
+  try {
+    const value = execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
+      encoding: "utf8",
+      timeout: 15000,
+      windowsHide: true,
+    }).trim()
+    return value || null
+  } catch {
+    return null
+  }
+}
+
 function chromeVersion() {
   const candidates = {
     linux: ["google-chrome", "chromium", "chromium-browser"],
     darwin: ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"],
-    win32: [
-      "C:/Program Files/Google/Chrome/Application/chrome.exe",
-      "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-    ],
   }[process.platform] || []
   for (const command of candidates) {
     const version = tryExec(command, ["--version"])
     if (version) return version
   }
+  if (process.platform === "win32") {
+    const browsers = [
+      ["Google Chrome", "C:/Program Files/Google/Chrome/Application/chrome.exe"],
+      ["Google Chrome", "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"],
+      ["Microsoft Edge", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"],
+      ["Microsoft Edge", "C:/Program Files/Microsoft/Edge/Application/msedge.exe"],
+    ]
+    for (const [name, file] of browsers) {
+      if (!fs.existsSync(file)) continue
+      const version = windowsFileVersion(file)
+      if (version) return `${name} ${version}`
+    }
+  }
   return null
+}
+
+/**
+ * 归一化 sha256：只留十六进制字符，长度不对就当没给。
+ * Git Bash 的 sha256sum 遇到 Windows 路径会给整行加转义前缀，直接原样记录会带进脏字符。
+ */
+export function normalizeSha256(value) {
+  const hex = String(value || "").replace(/[^0-9a-f]/gi, "").toLowerCase()
+  return hex.length === 64 ? hex : null
 }
 
 export function writeEnv({ file, extra = {} }) {

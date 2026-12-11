@@ -71,7 +71,7 @@ jobs:
           echo "CI_REDIS_BIN=$RUNNER_TEMP/redis-win/redis-server.exe" >> "$GITHUB_ENV"
           echo "CI_REDIS_SOURCE=zkteco-home/redis-windows@8.12.0" >> "$GITHUB_ENV"
           echo "CI_REDIS_COMMIT=$(git -C "$RUNNER_TEMP/redis-win" rev-parse HEAD)" >> "$GITHUB_ENV"
-          echo "CI_REDIS_SHA256=$(sha256sum "$RUNNER_TEMP/redis-win/redis-server.exe" | cut -d" " -f1)" >> "$GITHUB_ENV"
+          echo "CI_REDIS_SHA256=$(sha256sum "$RUNNER_TEMP/redis-win/redis-server.exe" | cut -d" " -f1 | tr -d '\\')" >> "$GITHUB_ENV"
       - name: Expect failure
         shell: bash
         run: |

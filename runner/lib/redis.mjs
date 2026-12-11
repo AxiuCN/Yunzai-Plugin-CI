@@ -110,10 +110,12 @@ export function resolveRedisBinary() {
   return process.platform === "win32" ? "redis-server.exe" : "redis-server"
 }
 
-export async function waitForRedis({ host = "127.0.0.1", port, timeout = 30000 }) {
+export async function waitForRedis({ host = "127.0.0.1", port, timeout = 30000, signal } = {}) {
   const started = Date.now()
   let lastError
   while (Date.now() - started < timeout) {
+    // 已被别的原因判定失败（进程起不来等）时立刻收手，不要继续空转到超时
+    if (signal?.aborted) throw new EnvironmentError("Redis 等待已取消")
     const client = new RespClient({ host, port })
     try {
       await client.connect(2000)
@@ -159,12 +161,30 @@ export async function startRedis({ port, workDir, logFile }) {
   )
   child.stdout.pipe(log)
   child.stderr.pipe(log)
-  child.once("error", error => {
-    log.write(`[redis] spawn error: ${error.message}\n`)
+  // 起不来就立刻失败：可执行文件不存在时，waitForRedis 会白等 30 秒才报「未就绪」
+  let ready = false
+  const failed = new Promise((resolve, reject) => {
+    child.once("error", error => {
+      log.write(`[redis] spawn error: ${error.message}\n`)
+      reject(
+        new EnvironmentError(
+          `Redis 启动失败：${error.message}（检查 CI_REDIS_BIN，或确认已安装 redis-server）`,
+          error,
+        ),
+      )
+    })
+    child.once("exit", code => {
+      if (ready) return
+      reject(new EnvironmentError(`Redis 进程启动后即退出（code=${code}），见 redis.log`))
+    })
   })
+  failed.catch(() => {})
+  const controller = new AbortController()
   try {
-    await waitForRedis({ port })
+    await Promise.race([waitForRedis({ port, signal: controller.signal }), failed])
+    ready = true
   } catch (error) {
+    controller.abort()
     child.kill()
     throw error
   }

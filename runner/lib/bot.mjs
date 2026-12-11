@@ -3,10 +3,10 @@ import path from "node:path"
 import { spawnLogged, waitExit, waitPort, killTree } from "./process.mjs"
 import { EnvironmentError } from "./errors.mjs"
 
-export async function startBot({ frameworkDir, port, logFile, log }) {
+export async function startBot({ frameworkDir, port, logFile, log, env = {} }) {
   const { child, stream } = spawnLogged(process.execPath, ["."], {
     cwd: frameworkDir,
-    env: { TZ: "Asia/Shanghai" },
+    env: { TZ: "Asia/Shanghai", ...env },
     logFile,
     prefix: "bot",
   })

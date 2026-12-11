@@ -10,6 +10,8 @@ import {
   copyPlugin,
   readPackageName,
   writeConfigs,
+  writePluginConfig,
+  resolveProfileEnv,
   appendBuiltDependencies,
   sanitizeWorkspaceConfig,
   installDependencies,
@@ -27,7 +29,7 @@ import {
   finalizeResults,
   writeResults,
 } from "./lib/results.mjs"
-import { writeEnv } from "./lib/env.mjs"
+import { writeEnv, normalizeSha256 } from "./lib/env.mjs"
 import { ContractError, EnvironmentError, TestFailure } from "./lib/errors.mjs"
 import { runCommand, assertPortFree } from "./lib/process.mjs"
 import { prepareWorkDir, removeWorkDir } from "./lib/workdir.mjs"
@@ -46,6 +48,26 @@ process.env.TZ ??= "Asia/Shanghai"
 
 const args = parseArgs()
 const command = args._[0] || "run"
+
+// Ctrl+C / 外部终止时走同一套 teardown：否则 finally 不执行，Redis 与 bot 会留在本机
+let abortHandler = null
+function onSignal(signal) {
+  const handler = abortHandler
+  abortHandler = null
+  const code = signal === "SIGINT" ? 130 : 143
+  const exit = () => process.exit(code)
+  if (!handler) return exit()
+  Promise.resolve()
+    .then(handler)
+    .catch(() => {})
+    .finally(exit)
+}
+// 只注册当前平台真的有的信号：SIGBREAK 只存在于 Windows，
+// 在 Linux 上 process.on("SIGBREAK") 会抛 ERR_UNKNOWN_SIGNAL。
+for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) {
+  if (!(signal in os.constants.signals)) continue
+  process.on(signal, () => onSignal(signal))
+}
 
 function numberArg(name, fallback) {
   if (args[name] === undefined) return fallback
@@ -103,6 +125,21 @@ async function runTests() {
   let context
   let exitCode = 0
   let stage = "contract"
+
+  abortHandler = async () => {
+    log.warn("收到中断信号，开始清理")
+    await context?.cleanup().catch(() => {})
+    await peer?.close().catch(() => {})
+    await stopBot({
+      child: bot?.child,
+      stream: bot?.stream,
+      port,
+      log: message => log.info(String(message).trim()),
+    }).catch(() => {})
+    await stopRedis({ port: redisPort, child: redisChild }).catch(() => {})
+    log.info(`耗时：${Date.now() - startedAt}ms（中断）`)
+    log.close()
+  }
 
   try {
     const profile = await loadProfile({
@@ -167,7 +204,8 @@ async function runTests() {
 
     const sourceDir = path.join(pluginDir, profile.plugin.dir || ".")
     const pluginName = readPackageName(sourceDir)
-    const pluginDirName = pluginName.replace(/[^A-Za-z0-9._-]/g, "__")
+    // 默认装到 package.json 的 name；plugins.json 的 name 与仓库目录名不同时用 installDir 覆盖
+    const pluginDirName = (profile.plugin.installDir || pluginName).replace(/[^A-Za-z0-9._-]/g, "__")
     const installedPlugin = copyPlugin({
       source: sourceDir,
       frameworkDir,
@@ -175,9 +213,24 @@ async function runTests() {
     })
     log.info(`插件已复制到 ${installedPlugin}`)
 
+    const vars = {
+      APP_ROOT: frameworkDir,
+      PLUGIN_ROOT: sourceDir,
+      PORT: String(port),
+      REDIS_PORT: String(redisPort),
+      SELF_ID: profile.identity.selfId,
+      MASTER_ID: profile.identity.masterId,
+      WORK_DIR: workDir,
+    }
+    const profileEnv = resolveProfileEnv(profile.env, vars)
     sanitizeWorkspaceConfig(frameworkDir)
     appendBuiltDependencies(frameworkDir, profile.install.builtDependencies)
     writeConfigs({ frameworkDir, profile, port, redisPort })
+    const pluginConfig = writePluginConfig({ installedPlugin, profile, vars })
+    if (pluginConfig) log.info(`插件配置已覆盖 ${pluginConfig.copied} 个文件 → ${pluginConfig.dir}`)
+    if (Object.keys(profileEnv).length) {
+      log.info(`profile.env 注入 ${Object.keys(profileEnv).join(", ")}`)
+    }
     stage = "install"
     if (args["skip-install"]) {
       log.info("[install] 跳过（--skip-install）")
@@ -192,6 +245,7 @@ async function runTests() {
     bot = await startBot({
       frameworkDir,
       port,
+      env: profileEnv,
       logFile: path.join(logsDir, "bot.log"),
       log: message => log.info(String(message).trim()),
     })
@@ -217,7 +271,7 @@ async function runTests() {
           version: await redisVersion(redisPort),
           source: process.env.CI_REDIS_SOURCE || null,
           commit: process.env.CI_REDIS_COMMIT || null,
-          sha256: process.env.CI_REDIS_SHA256 || null,
+          sha256: normalizeSha256(process.env.CI_REDIS_SHA256),
         },
         matrix: {
           node: process.version,
@@ -244,6 +298,7 @@ async function runTests() {
         unit = await runCommand("pnpm", ["test"], {
           cwd: installedPlugin,
           timeout: 10 * 60 * 1000,
+          env: profileEnv,
         })
       } catch (error) {
         // 超时被杀 / 起不来：照样记一条失败并写结果，不让整轮「无报告」结束
@@ -386,6 +441,7 @@ async function runTests() {
       log.error(`运行失败：${error?.stack || error}`)
     }
   } finally {
+    abortHandler = null
     await context?.cleanup().catch(() => {})
     await peer?.close().catch(() => {})
     await stopBot({
@@ -476,12 +532,22 @@ async function runDataMaintenance() {
     const installedPlugin = copyPlugin({
       source: sourceDir,
       frameworkDir,
-      name: pluginName.replace(/[^A-Za-z0-9._-]/g, "__"),
+      name: (profile.plugin.installDir || pluginName).replace(/[^A-Za-z0-9._-]/g, "__"),
     })
     log.info(`插件已复制到 ${installedPlugin}`)
 
+    const vars = {
+      APP_ROOT: frameworkDir,
+      PLUGIN_ROOT: sourceDir,
+      SELF_ID: profile.identity.selfId,
+      MASTER_ID: profile.identity.masterId,
+      WORK_DIR: workDir,
+    }
+    const profileEnv = resolveProfileEnv(profile.env, vars)
     sanitizeWorkspaceConfig(frameworkDir)
     appendBuiltDependencies(frameworkDir, profile.install.builtDependencies)
+    const pluginConfig = writePluginConfig({ installedPlugin, profile, vars })
+    if (pluginConfig) log.info(`插件配置已覆盖 ${pluginConfig.copied} 个文件 → ${pluginConfig.dir}`)
 
     stage = "install"
     if (args["skip-install"]) {
@@ -523,6 +589,7 @@ async function runDataMaintenance() {
       capture: false,
       logFile: path.join(logsDir, "data.log"),
       env: {
+        ...profileEnv,
         CI_INSTALLED_PLUGIN: installedPlugin,
         CI_PLUGIN_SOURCE: sourceDir,
         CI_WORK_DIR: workDir,

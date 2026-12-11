@@ -7,6 +7,20 @@ import { TestFailure } from "../lib/errors.mjs"
 
 const IDLE_READY_MS = 600
 
+/**
+ * 组装消息段：没有文本就不塞空文本段（框架会把空文本当一条消息处理）。
+ * 两样都没有说明场景写错了，直接报出来，而不是发一条空消息让断言更难查。
+ */
+function buildMessage(text, segments, label) {
+  if (!text && !segments.length) {
+    throw new TestFailure(`${label}为空：text 与 segments 至少给一个`)
+  }
+  const message = []
+  if (text) message.push(textSegment(text))
+  message.push(...segments)
+  return message
+}
+
 export class OneBotPeer {
   constructor({ url, identity, log, frameFile, mediaDir, expectTimeout = 10000 }) {
     this.url = url
@@ -17,7 +31,6 @@ export class OneBotPeer {
     this.messages = []
     this.cursor = 0
     this.waiters = []
-    this.pending = new Map()
     this.echoId = 0
     this.lastActionAt = 0
     this.loginAt = 0
@@ -128,8 +141,6 @@ export class OneBotPeer {
         const error = new TestFailure(
           `peer 连接关闭（code=${event.code}, reason=${event.reason || "无"}）`,
         )
-        for (const pending of this.pending.values()) pending.reject(error)
-        this.pending.clear()
         for (const waiter of this.waiters.splice(0)) {
           clearTimeout(waiter.timer)
           waiter.reject(error)
@@ -151,7 +162,7 @@ export class OneBotPeer {
       const membersLoaded =
         this.memberLists.size >= this.identity.groups.length ||
         (this.loginAt > 0 && Date.now() - this.loginAt > 2000)
-      if (loggedIn && membersLoaded && this.pending.size === 0 && idle > IDLE_READY_MS) return
+      if (loggedIn && membersLoaded && idle > IDLE_READY_MS) return
       await new Promise(resolve => setTimeout(resolve, 100))
     }
     throw new TestFailure(`peer 握手未在 ${timeout}ms 内完成`)
@@ -173,20 +184,11 @@ export class OneBotPeer {
       return
     }
     if (data.action) {
-      this.handleAction(data)
-      return
-    }
-    if (data.echo !== undefined) {
-      const pending = this.pending.get(String(data.echo))
-      if (pending) {
-        clearTimeout(pending.timer)
-        this.pending.delete(String(data.echo))
-        if (data.status === "failed" || (data.retcode !== 0 && data.retcode !== 1)) {
-          pending.reject(new Error(data.wording || `动作失败：${data.retcode}`))
-        } else {
-          pending.resolve(data.data)
-        }
-      }
+      // 动作处理是异步的：不接住拒绝就会变成 unhandledRejection（连接关闭后再 sendRaw 会抛），
+      // Node 默认直接终止进程，连 teardown 都不执行。
+      this.handleAction(data).catch(error => {
+        this.record({ dir: "out", kind: "error", error: String(error?.message || error) })
+      })
       return
     }
     this.record({ dir: "in", kind: "event", payload: data })
@@ -213,8 +215,13 @@ export class OneBotPeer {
     } catch (error) {
       response = fail(error?.retcode ?? 1500, error?.message || String(error), echo)
     }
-    this.sendRaw(response)
-    this.record({ dir: "out", kind: "response", action, echo, response: sanitize(response) })
+    try {
+      this.sendRaw(response)
+      this.record({ dir: "out", kind: "response", action, echo, response: sanitize(response) })
+    } catch (error) {
+      // 连接已关闭：响应发不出去是预期情况，记一笔但不抛
+      this.record({ dir: "out", kind: "error", action, echo, error: String(error?.message || error) })
+    }
   }
 
   onOutboundMessage(record) {
@@ -379,8 +386,7 @@ export class OneBotPeer {
     const userId = String(user ?? this.identity.groups[0].members.at(-1)?.id ?? "10000003")
     const message = []
     if (atBot) message.push(atSegment(this.identity.selfId))
-    if (text) message.push(textSegment(text))
-    message.push(...segments)
+    message.push(...buildMessage(text, segments, "群消息"))
     this.sendEvent({
       post_type: "message",
       message_type: "group",
@@ -397,6 +403,7 @@ export class OneBotPeer {
   }
 
   sendPrivateMessage({ user, text = "", segments = [] } = {}) {
+    const message = buildMessage(text, segments, "私聊消息")
     const userId = String(user ?? this.identity.friends[0].id)
     this.sendEvent({
       post_type: "message",
@@ -406,7 +413,7 @@ export class OneBotPeer {
       user_id: Number(userId),
       font: 0,
       sender: this.senderOf(null, userId),
-      message: [{ type: "text", data: { text } }, ...segments],
+      message,
       raw_message: text,
     })
     return { userId }
@@ -435,11 +442,6 @@ export class OneBotPeer {
 
   async close() {
     const error = new TestFailure("peer 已关闭")
-    for (const pending of this.pending.values()) {
-      clearTimeout(pending.timer)
-      pending.reject(error)
-    }
-    this.pending.clear()
     for (const waiter of this.waiters.splice(0)) {
       clearTimeout(waiter.timer)
       waiter.reject(error)

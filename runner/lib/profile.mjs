@@ -69,6 +69,16 @@ export function normalizeIdentity(raw = {}) {
  * 读取 profile。`explicit` 表示调用方显式传了 `--profile`：
  * 此时文件不存在按契约错误处理，不静默退回默认值（否则路径写错也照跑）。
  */
+/** 安装目录名：默认取 package.json 的 name，显式指定时只允许单段目录名。 */
+function normalizeInstallDir(value) {
+  if (value === undefined || value === null) return null
+  const name = String(value).trim()
+  if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\")) {
+    throw new ContractError(`profile.plugin.installDir 必须是单段目录名：${value}`)
+  }
+  return name
+}
+
 export async function loadProfile({ pluginDir, profilePath = "ci/profile.mjs", explicit = false }) {
   const absolute = path.isAbsolute(profilePath)
     ? profilePath
@@ -88,10 +98,25 @@ export async function loadProfile({ pluginDir, profilePath = "ci/profile.mjs", e
   if (!raw || typeof raw !== "object") throw new ContractError("profile 必须默认导出一个对象")
   if (raw.schema !== 1) throw new ContractError(`不支持的 profile.schema：${raw.schema}`)
   const identity = normalizeIdentity(raw.identity)
+  const env = raw.env === undefined ? {} : raw.env
+  if (!env || typeof env !== "object" || Array.isArray(env)) {
+    throw new ContractError("profile.env 必须是对象（键值对都是字符串）")
+  }
+  for (const [key, value] of Object.entries(env)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new ContractError(`profile.env 的键名非法：${key}`)
+    if (value !== null && typeof value === "object") {
+      throw new ContractError(`profile.env.${key} 必须是字符串`)
+    }
+  }
   return {
     schema: 1,
     pluginDir,
-    plugin: { dir: raw.plugin?.dir ?? "." },
+    env,
+    pluginConfig: raw.pluginConfig ?? null,
+    plugin: {
+      dir: raw.plugin?.dir ?? ".",
+      installDir: normalizeInstallDir(raw.plugin?.installDir),
+    },
     companions: asArray(raw.companions, "companions"),
     framework: { ref: raw.framework?.ref ?? null },
     config: raw.config ?? null,

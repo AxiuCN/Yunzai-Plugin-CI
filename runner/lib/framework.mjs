@@ -2,19 +2,46 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { runOrThrow, copyDir } from "./process.mjs"
-import { EnvironmentError } from "./errors.mjs"
+import { ContractError, EnvironmentError } from "./errors.mjs"
 
 const DEFAULT_REPO = "https://github.com/TimeRainStarSky/Yunzai"
+const CLONE_TIMEOUT = 5 * 60 * 1000
+const INSTALL_TIMEOUT = 15 * 60 * 1000
+/** 只有 commit SHA 才 detach；分支/标签走 `--branch`，与用户 `git clone -b` 的形态一致。 */
+const COMMIT_SHA = /^[0-9a-f]{7,40}$/i
 
-export async function cloneRepo({ repo, ref, dir, log }) {
+async function runGit(args, options = {}) {
+  try {
+    return await runOrThrow("git", args, { timeout: CLONE_TIMEOUT, ...options })
+  } catch (error) {
+    if (error?.timedOut) {
+      throw new EnvironmentError(`git ${args[0]} 超时（${Math.round((options.timeout ?? CLONE_TIMEOUT) / 1000)}s）：检查网络或仓库地址`, error)
+    }
+    throw error
+  }
+}
+
+export async function cloneRepo({ repo, ref, dir, submodules = false, log }) {
   if (fs.existsSync(dir) && fs.readdirSync(dir).length) return
   fs.mkdirSync(path.dirname(dir), { recursive: true })
-  log?.(`[prepare] clone ${repo} → ${dir}\n`)
-  await runOrThrow("git", ["clone", "--depth", "1", repo, dir], { log })
-  if (ref) {
+  log?.(`[prepare] clone ${repo}${ref ? ` @ ${ref}` : ""} → ${dir}\n`)
+  const cloneArgs = ["clone", "--quiet", "--depth", "1"]
+  if (!ref) {
+    await runGit([...cloneArgs, repo, dir], { log })
+  } else if (COMMIT_SHA.test(ref)) {
+    await runGit([...cloneArgs, repo, dir], { log })
     log?.(`[prepare] checkout ${ref}\n`)
-    await runOrThrow("git", ["fetch", "--depth", "1", "origin", ref], { cwd: dir, log })
-    await runOrThrow("git", ["checkout", "--detach", "FETCH_HEAD"], { cwd: dir, log })
+    await runGit(["fetch", "--quiet", "--depth", "1", "origin", ref], { cwd: dir, log })
+    await runGit(["checkout", "--quiet", "--detach", "FETCH_HEAD"], { cwd: dir, log })
+  } else {
+    await runGit([...cloneArgs, "--branch", ref, repo, dir], { log })
+  }
+  if (submodules) {
+    log?.("[prepare] submodule update\n")
+    await runGit(["submodule", "update", "--init", "--recursive", "--depth", "1"], {
+      cwd: dir,
+      log,
+    })
   }
 }
 
@@ -71,12 +98,54 @@ export function appendBuiltDependencies(frameworkDir, packages) {
 
 export async function installDependencies({ frameworkDir, log }) {
   log?.("[install] pnpm install\n")
-  const result = await runOrThrow(
-    "pnpm",
-    ["install", "--no-frozen-lockfile", "--reporter=append-only"],
-    { cwd: frameworkDir, log },
-  )
-  return result
+  try {
+    return await runOrThrow(
+      "pnpm",
+      ["install", "--no-frozen-lockfile", "--reporter=append-only"],
+      { cwd: frameworkDir, log, timeout: INSTALL_TIMEOUT },
+    )
+  } catch (error) {
+    if (error?.timedOut) {
+      throw new EnvironmentError(`pnpm install 超过 ${INSTALL_TIMEOUT / 60000} 分钟未结束`, error)
+    }
+    throw error
+  }
+}
+
+/** profile.env 的占位符替换：返回可直接注入 bot / 单测进程的环境变量。 */
+export function resolveProfileEnv(env = {}, vars = {}) {
+  const output = {}
+  for (const [key, value] of Object.entries(env)) {
+    output[key] = String(value).replace(/\$\{([A-Z_]+)\}/g, (match, name) => {
+      if (vars[name] === undefined) {
+        throw new ContractError(`profile.env.${key} 引用了未知占位符 ${match}`)
+      }
+      return String(vars[name])
+    })
+  }
+  return output
+}
+
+/**
+ * 把 profile.pluginConfig 下的 yaml 覆盖到安装后的插件 config/ 目录。
+ * 用于「插件自己读 config/config.yaml、没有环境变量入口」的情况。
+ */
+export function writePluginConfig({ installedPlugin, profile, vars }) {
+  if (!profile.pluginConfig) return null
+  const source = path.join(profile.pluginDir, profile.pluginConfig)
+  if (!fs.existsSync(source)) throw new EnvironmentError(`profile.pluginConfig 不存在：${source}`)
+  const target = path.join(installedPlugin, "config")
+  fs.mkdirSync(target, { recursive: true })
+  let copied = 0
+  for (const name of fs.readdirSync(source)) {
+    if (!name.endsWith(".yaml")) continue
+    const text = fs
+      .readFileSync(path.join(source, name), "utf8")
+      .replace(/\$\{([A-Z_]+)\}/g, (match, key) => (vars[key] === undefined ? match : String(vars[key])))
+    fs.writeFileSync(path.join(target, name), text)
+    copied++
+  }
+  return { dir: target, copied }
 }
 
 export function writeConfigs({ frameworkDir, profile, port, redisPort }) {
