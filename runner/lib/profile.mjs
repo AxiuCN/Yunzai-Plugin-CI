@@ -65,12 +65,17 @@ export function normalizeIdentity(raw = {}) {
   return { selfId, masterId, groups, friends }
 }
 
-export async function loadProfile({ pluginDir, profilePath = "ci/profile.mjs" }) {
+/**
+ * 读取 profile。`explicit` 表示调用方显式传了 `--profile`：
+ * 此时文件不存在按契约错误处理，不静默退回默认值（否则路径写错也照跑）。
+ */
+export async function loadProfile({ pluginDir, profilePath = "ci/profile.mjs", explicit = false }) {
   const absolute = path.isAbsolute(profilePath)
     ? profilePath
     : path.join(pluginDir, profilePath)
   let raw
   if (!fs.existsSync(absolute)) {
+    if (explicit) throw new ContractError(`--profile 指向的文件不存在：${absolute}`)
     raw = { schema: 1 }
   } else {
     try {
@@ -97,6 +102,8 @@ export async function loadProfile({ pluginDir, profilePath = "ci/profile.mjs" })
     e2e: {
       dirs: raw.e2e?.dirs ?? ["test/e2e"],
       requiresSecrets: asArray(raw.e2e?.requiresSecrets, "e2e.requiresSecrets"),
+      allowEmpty: Boolean(raw.e2e?.allowEmpty),
+      allowAllUnsupported: Boolean(raw.e2e?.allowAllUnsupported),
       timeouts: {
         scenario: Number(raw.e2e?.timeouts?.scenario ?? 60000),
         expect: Number(raw.e2e?.timeouts?.expect ?? 10000),

@@ -31,6 +31,7 @@ import { writeEnv } from "./lib/env.mjs"
 import { ContractError, EnvironmentError, TestFailure } from "./lib/errors.mjs"
 import { runCommand, assertPortFree } from "./lib/process.mjs"
 import { prepareWorkDir, removeWorkDir } from "./lib/workdir.mjs"
+import { judgeDeadTest } from "./lib/dead-test.mjs"
 import { resolveDataScript } from "./lib/data-script.mjs"
 import { assertDataPath, syncDataBack } from "./lib/data-sync.mjs"
 import {
@@ -38,6 +39,10 @@ import {
   finishDataResults,
   writeDataResults,
 } from "./lib/data-results.mjs"
+
+// 单测与 e2e 必须在同一时区：插件里大量按北京时间写的断言，在 UTC 的 runner 上会红。
+// 只在未显式指定时补默认值，调用方自己设了 TZ 就尊重。
+process.env.TZ ??= "Asia/Shanghai"
 
 const args = parseArgs()
 const command = args._[0] || "run"
@@ -103,6 +108,7 @@ async function runTests() {
     const profile = await loadProfile({
       pluginDir,
       profilePath: args.profile || "ci/profile.mjs",
+      explicit: Boolean(args.profile),
     })
     stage = "prepare"
     for (const tool of profile.tools) {
@@ -228,10 +234,24 @@ async function runTests() {
     const pkg = JSON.parse(fs.readFileSync(path.join(sourceDir, "package.json"), "utf8"))
     if (pkg?.scripts?.test) {
       log.info("[unit] pnpm test")
-      const unit = await runCommand("pnpm", ["test"], {
-        cwd: installedPlugin,
-        timeout: 10 * 60 * 1000,
-      })
+      let unit
+      try {
+        unit = await runCommand("pnpm", ["test"], {
+          cwd: installedPlugin,
+          timeout: 10 * 60 * 1000,
+        })
+      } catch (error) {
+        // 超时被杀 / 起不来：照样记一条失败并写结果，不让整轮「无报告」结束
+        unit = {
+          code: null,
+          stdout: error?.stdout || "",
+          stderr: [error?.stderr, `[runner] ${error?.message || error}`]
+            .filter(Boolean)
+            .join("\n"),
+          error: `pnpm test 未正常结束：${error?.message || error}`,
+        }
+        log.error(`[unit] ${unit.error}`)
+      }
       addUnit(results, unit)
       fs.writeFileSync(
         path.join(logsDir, "unit.log"),
@@ -256,7 +276,17 @@ async function runTests() {
     log.info(`[e2e] 发现 ${files.length} 个场景`)
     for (let fileIndex = 0; fileIndex < files.length; fileIndex++) {
       const file = files[fileIndex]
-      const scenario = await loadScenario(file)
+      let scenario
+      try {
+        scenario = await loadScenario(file)
+      } catch (error) {
+        // 单个场景文件坏掉不该让整轮没有结果：记它失败，继续跑其余场景
+        const name = path.basename(file, ".e2e.mjs")
+        const reason = `场景加载失败：${error?.message || error}`
+        log.error(`[e2e] ${name} ${reason}`)
+        addScenario(results, { name, status: "failed", error: reason })
+        continue
+      }
       const name = scenario.meta?.name || path.basename(file, ".e2e.mjs")
       const unsupportedOn = scenario.meta?.unsupportedOn || []
       if (unsupportedOn.includes(process.platform)) {
@@ -310,18 +340,22 @@ async function runTests() {
       }
     }
 
-    if (
-      args["fail-on-all-unsupported"] &&
-      results.e2e.length > 0 &&
-      results.e2e.every(item => item.status === "unsupported")
-    ) {
-      log.error("[e2e] 所有场景都是 unsupported，判定为死测试")
-      results.e2e.push({
-        name: "__contract__",
-        status: "failed",
-        error: "所有场景都是 unsupported",
-      })
+    // 死测试判定默认开启：全跳过 / 零场景都不能算通过；豁免只能写进 profile 或显式开关
+    const dead = judgeDeadTest({
+      scenarios: results.e2e,
+      allowEmpty: profile.e2e.allowEmpty,
+      allowAllUnsupported:
+        profile.e2e.allowAllUnsupported || Boolean(args["allow-all-unsupported"]),
+    })
+    if (dead) {
+      log.error(
+        `[e2e] ${dead.error}（查找目录：${profile.e2e.dirs.join(", ")}；插件目录：${sourceDir}），判定为死测试` +
+          "；确实没有场景时在 profile 写 e2e.allowEmpty / e2e.allowAllUnsupported",
+      )
+      results.e2e.push({ name: "__contract__", status: "failed", error: dead.error })
       exitCode = 1
+    } else if (!results.e2e.length) {
+      log.warn("[e2e] 未发现场景（profile.e2e.allowEmpty 已开启，按零场景通过）")
     }
 
     finalizeResults(results)

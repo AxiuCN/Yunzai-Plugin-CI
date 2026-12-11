@@ -136,14 +136,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y redis-server
           sudo systemctl stop redis-server 2>/dev/null || true
-      - name: Expect exit 1 for all-unsupported
+      # 死测试判定默认开启：不传任何开关也必须失败
+      - name: Expect exit 1 for all-unsupported (default)
         shell: bash
         run: |
           node runner/cli.mjs run \
             --plugin-dir fixtures/plugin-skip \
             --work-dir "$RUNNER_TEMP/ci-skip" \
-            --fail-on-all-unsupported \
+            --port 25361 \
+            --redis-port 63791 \
             --expect-exit 1
+      # 只有显式豁免才允许全跳过算通过
+      - name: Expect exit 0 when explicitly allowed
+        shell: bash
+        run: |
+          node runner/cli.mjs run \
+            --plugin-dir fixtures/plugin-skip \
+            --work-dir "$RUNNER_TEMP/ci-skip-allow" \
+            --port 25362 \
+            --redis-port 63792 \
+            --allow-all-unsupported \
+            --expect-exit 0
 
   data-mode:
     name: Data maintenance mode

@@ -12,7 +12,7 @@ function alive(pid) {
   }
 }
 
-test("主进程退出后仍能清掉孙进程", { timeout: 20000 }, async () => {
+test("主进程退出后仍能清掉孙进程", { timeout: 60000 }, async () => {
   const parentCode = [
     "const { spawn } = require('child_process')",
     "const p = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: process.platform === 'win32' })",
@@ -34,4 +34,9 @@ test("主进程退出后仍能清掉孙进程", { timeout: 20000 }, async () => 
   await killTree(parent)
   await new Promise(resolve => setTimeout(resolve, 1000))
   assert.equal(alive(childPid), false, "孙进程未被清理")
+})
+test("父进程已退出且没有残留时只记日志，不抛错", { skip: process.platform !== "win32" }, async () => {
+  const messages = []
+  await killTree({ pid: 999999, exitCode: 0, signalCode: null }, { log: message => messages.push(message) })
+  assert.ok(messages.some(message => /未取到残留子进程快照/.test(message)))
 })

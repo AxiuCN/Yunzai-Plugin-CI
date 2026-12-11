@@ -8,9 +8,9 @@ on:
         type: string
         default: "."
       profile:
-        description: profile 路径（相对插件目录）
+        description: profile 路径（相对插件目录）；留空用 ci/profile.mjs，显式指定但文件不存在按契约错误失败
         type: string
-        default: "ci/profile.mjs"
+        default: ""
       platforms:
         description: 平台矩阵（JSON 数组）；默认 linux + windows。macOS 可选（opt-in，自担排队），缩减会标记 reduced
         type: string
@@ -190,13 +190,15 @@ jobs:
           FRAMEWORK_REF: ${{ inputs.framework-ref }}
           CI_DATA_KEY: ${{ steps.restore-data.outputs.cache-hit == 'true' && inputs.data-cache-key || '' }}
         run: |
-          node .ci-harness/runner/cli.mjs run \
-            --plugin-dir "$GITHUB_WORKSPACE/plugin/$PLUGIN_DIR" \
-            --profile "$PROFILE" \
-            --framework-ref "$FRAMEWORK_REF" \
-            --work-dir "$RUNNER_TEMP/ci-work" \
-            --port 2536 \
-            --redis-port 6379
+          args=(run
+            --plugin-dir "$GITHUB_WORKSPACE/plugin/$PLUGIN_DIR"
+            --framework-ref "$FRAMEWORK_REF"
+            --work-dir "$RUNNER_TEMP/ci-work"
+            --port 2536
+            --redis-port 6379)
+          # 显式传 --profile 时文件必须存在（否则契约错误）；留空才回退 ci/profile.mjs
+          if [ -n "$PROFILE" ]; then args+=(--profile "$PROFILE"); fi
+          node .ci-harness/runner/cli.mjs "${args[@]}"
 
       - name: Upload logs
         if: always() && inputs.upload-artifacts

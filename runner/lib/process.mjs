@@ -56,6 +56,10 @@ export function runCommand(command, args = [], options = {}) {
         settled = true
         clearTimeout(timer)
         const error = new Error(`命令超时：${command} ${args.join(" ")}`)
+        // 超时被杀也要留下已产出的输出，调用方才有东西写进 unit.log / 结果
+        error.timedOut = true
+        error.stdout = stdout
+        error.stderr = stderr
         try {
           await killTree(child)
           await waitExit(child, 5000)
@@ -127,16 +131,19 @@ export function waitExit(child, timeout = 15000) {
   })
 }
 
-/** Windows：按 ParentProcessId 递归找子孙进程（父进程已退出也能找到，Windows 不改写 PPID）。 */
-function captureWindowsDescendants(pid) {
+/**
+ * Windows：按 ParentProcessId 递归找子孙进程（父进程已退出也能找到，Windows 不改写 PPID）。
+ * 首次调用要等 WMI 服务起来，CI 上实测 10s 量级，超时太短会静默拿到空列表。
+ */
+function captureWindowsDescendants(pid, { timeout = 30000 } = {}) {
   if (process.platform !== "win32") return []
   const script = [
-    "$items = Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId",
+    "$items = Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId",
     "$items | ConvertTo-Json -Compress",
   ].join("; ")
   const result = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
     encoding: "utf8",
-    timeout: 10000,
+    timeout,
     windowsHide: true,
   })
   if (result.status !== 0 || !result.stdout) return []
@@ -174,19 +181,21 @@ function killWindowsPids(pids) {
 /**
  * 结束子进程及其进程树。POSIX 下按进程组处理：即使主进程已退出，
  * 只要组内还有孙进程（Chrome 等），仍会补一次 SIGKILL。
- * Windows 没有进程组，先快照子孙 PID，再 taskkill /T；父进程已退出时
- * 仍按 PPID 快照补杀（best-effort，不是 Job Object 级硬保证）。
+ * Windows 没有进程组：父进程还活着时交给 `taskkill /T`（它自己遍历子进程，
+ * 不必先做快照）；只有父进程已退出、PPID 快照才派得上用场。
  */
-export async function killTree(child) {
+export async function killTree(child, { log } = {}) {
   if (!child) return
   if (process.platform === "win32") {
-    const descendants = captureWindowsDescendants(child.pid)
     if (!hasExited(child)) {
       spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
         stdio: "ignore",
         windowsHide: true,
       })
+      return
     }
+    const descendants = captureWindowsDescendants(child.pid)
+    if (!descendants.length) log?.("[teardown] 未取到残留子进程快照（powershell 超时或查询失败）\n")
     killWindowsPids(descendants)
     return
   }

@@ -92,8 +92,12 @@ export function writeConfigs({ frameworkDir, profile, port, redisPort }) {
   addRecall: 0
   botAlias: []
 `
+  // master 与 masterQQ 是两个独立字段：前者是「bot:主人」配对，后者是纯主人账号列表，
+  // 框架里大量插件读 masterQQ，只写 master 会让这些逻辑在 CI 里走「无主人」分支。
   fs.writeFileSync(path.join(configDir, "other.yaml"), `master:
   - "${selfId}:${masterId}"
+masterQQ:
+  - "${masterId}"
 blackUser: []
 whiteUser: []
 blackGroup: []

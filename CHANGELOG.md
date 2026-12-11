@@ -4,6 +4,13 @@
 
 ### 修复（未发布）
 
+- **死测试判定默认开启**：零个场景、或全部场景 `unsupported` 都判失败（退出码 1）并写进 `results.json`；豁免只能写 `e2e.allowEmpty` / `e2e.allowAllUnsupported` / `--allow-all-unsupported`（此前只有自测显式传 `--fail-on-all-unsupported` 才判，消费者 CI 里全跳过仍判绿）
+- 显式 `--profile` 指向不存在的文件 → 契约错误（3），不再静默回退默认 profile；reusable workflow 的 `profile` 输入默认改为留空
+- `other.yaml` 补写 `masterQQ`：只写 `master` 时，读主人列表的插件逻辑在 CI 里一直走「无主人」分支
+- runner 进程与 `pnpm test` 子进程统一 `Asia/Shanghai`（调用方显式设 `TZ` 则尊重），修「e2e 与单测时区不一致」导致的红
+- 单测超时/起不来时仍写 `results.json`（`unit.error` + `unit.failed`）与已产出的 `unit.log`；单个场景文件加载失败只记该场景 failed，其余继续跑
+- 跳过统计识别 `⏭`、`# SKIP`、TAP `ok … # skip`，同一行只计一次
+- Windows 进程树清理：父进程还活着时直接 `taskkill /T`（不再白做 PowerShell 快照）；快照超时从 10s 提到 30s，取不到时写日志而不是静默返回空——修 CI 上「孙进程未被清理」的偶发红
 - **本地运行不再误伤同端口实例**：启动前对 bot 端口与 Redis 端口做「必须连不上」预检，占用即环境错误（2）；Redis 启动后校验 `INFO server` 的 `process_id` 与本次 spawn 的 pid 一致，不一致立即失败；`stopRedis` 只对自己起的、仍存活的进程发 `SHUTDOWN`
 - CLI 默认端口改为 `25360` / `63790`（避开 TRSS 与 Redis 的生产默认 2536 / 6379）；云端 workflow 仍显式传 2536 / 6379
 - **`--work-dir` 不再无条件删除**：已存在、非空且没有 `.yunzai-ci-work.json` 标记的目录一律按契约错误（3）拒绝；删除前校验标记，没有标记就跳过
