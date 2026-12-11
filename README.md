@@ -1,6 +1,6 @@
 # Yunzai-Plugin-CI
 
-TRSS-Yunzai v3 插件统一 CI Harness： 真实框架、真实 OneBot v11 协议交互、Ubuntu/Windows/MacOS × Node 24/26。默认Ubuntu/Windows × Node 24/26，MacOS 可选。
+TRSS-Yunzai v3 插件统一 CI Harness：真实框架、真实 OneBot v11 协议交互。默认矩阵 Ubuntu + Windows × Node 24/26，macOS 为 opt-in（显式传 `platforms` 才跑）。
 
 ## 现状
 

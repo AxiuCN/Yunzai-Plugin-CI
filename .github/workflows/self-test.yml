@@ -65,9 +65,13 @@ jobs:
       - name: Setup Redis (Windows)
         if: runner.os == 'Windows'
         shell: bash
+        # 与 plugin-ci.yml 保持一致：固定 tag，不跟个人仓库 HEAD
         run: |
-          git clone --depth 1 https://github.com/zkteco-home/redis-windows "$RUNNER_TEMP/redis-win"
+          git clone --depth 1 --branch 8.12.0 https://github.com/zkteco-home/redis-windows "$RUNNER_TEMP/redis-win"
           echo "CI_REDIS_BIN=$RUNNER_TEMP/redis-win/redis-server.exe" >> "$GITHUB_ENV"
+          echo "CI_REDIS_SOURCE=zkteco-home/redis-windows@8.12.0" >> "$GITHUB_ENV"
+          echo "CI_REDIS_COMMIT=$(git -C "$RUNNER_TEMP/redis-win" rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "CI_REDIS_SHA256=$(sha256sum "$RUNNER_TEMP/redis-win/redis-server.exe" | cut -d" " -f1)" >> "$GITHUB_ENV"
       - name: Expect failure
         shell: bash
         run: |

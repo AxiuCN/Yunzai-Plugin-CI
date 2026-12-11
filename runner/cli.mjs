@@ -213,7 +213,12 @@ async function runTests() {
       file: path.join(logsDir, "env.json"),
       extra: {
         framework: { commit: frameworkCommit(frameworkDir) },
-        redis: { version: await redisVersion(redisPort) },
+        redis: {
+          version: await redisVersion(redisPort),
+          source: process.env.CI_REDIS_SOURCE || null,
+          commit: process.env.CI_REDIS_COMMIT || null,
+          sha256: process.env.CI_REDIS_SHA256 || null,
+        },
         matrix: {
           node: process.version,
           os: process.platform,
@@ -268,7 +273,11 @@ async function runTests() {
       redisPort,
       pluginDir: sourceDir,
       profile,
-      log: { info: (...a) => log.info(...a), warn: (...a) => log.warn(...a) },
+      log: {
+        info: (...a) => log.info(...a),
+        warn: (...a) => log.warn(...a),
+        error: (...a) => log.error(...a),
+      },
       env,
     })
 

@@ -160,6 +160,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y redis-server
           sudo systemctl stop redis-server 2>/dev/null || true
+          echo "CI_REDIS_SOURCE=apt:redis-server" >> "$GITHUB_ENV"
 
       - name: Setup Redis (macOS)
         if: runner.os == 'macOS'
@@ -167,13 +168,18 @@ jobs:
         run: |
           export HOMEBREW_NO_AUTO_UPDATE=1
           brew install redis
+          echo "CI_REDIS_SOURCE=brew:redis" >> "$GITHUB_ENV"
 
       - name: Setup Redis (Windows)
         if: runner.os == 'Windows'
         shell: bash
+        # 固定 tag，不跟个人仓库的 HEAD；commit 与 sha256 记录进 env.json，升级走 PR
         run: |
-          git clone --depth 1 https://github.com/zkteco-home/redis-windows "$RUNNER_TEMP/redis-win"
+          git clone --depth 1 --branch 8.12.0 https://github.com/zkteco-home/redis-windows "$RUNNER_TEMP/redis-win"
           echo "CI_REDIS_BIN=$RUNNER_TEMP/redis-win/redis-server.exe" >> "$GITHUB_ENV"
+          echo "CI_REDIS_SOURCE=zkteco-home/redis-windows@8.12.0" >> "$GITHUB_ENV"
+          echo "CI_REDIS_COMMIT=$(git -C "$RUNNER_TEMP/redis-win" rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "CI_REDIS_SHA256=$(sha256sum "$RUNNER_TEMP/redis-win/redis-server.exe" | cut -d" " -f1)" >> "$GITHUB_ENV"
 
       - name: Run CI
         shell: bash
@@ -200,14 +206,29 @@ jobs:
           if [ -n "$PROFILE" ]; then args+=(--profile "$PROFILE"); fi
           node .ci-harness/runner/cli.mjs "${args[@]}"
 
+      - name: Step summary
+        if: always()
+        shell: bash
+        # 失败也要出结论：环境阶段就挂时没有 results.json，脚本会写明「看 runner.log」
+        run: node .ci-harness/runner/summary.mjs --results "$RUNNER_TEMP/ci-work/logs/results.json"
+
       - name: Upload logs
         if: always() && inputs.upload-artifacts
         uses: actions/upload-artifact@v7
         with:
           name: ci-${{ matrix.os }}-node${{ matrix.node }}
-          path: ${{ runner.temp }}/ci-work/logs
+          # 白名单上传：只收下面这些文件，不整个目录打包
+          path: |
+            ${{ runner.temp }}/ci-work/logs/results.json
+            ${{ runner.temp }}/ci-work/logs/env.json
+            ${{ runner.temp }}/ci-work/logs/runner.log
+            ${{ runner.temp }}/ci-work/logs/bot.log
+            ${{ runner.temp }}/ci-work/logs/unit.log
+            ${{ runner.temp }}/ci-work/logs/redis.log
+            ${{ runner.temp }}/ci-work/logs/peer-frames.jsonl
           if-no-files-found: ignore
-          retention-days: 7
+          # PR（含 fork PR）只保留 3 天，push 保留 7 天
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 7 }}
 
       - name: Cleanup workspace
         if: always()

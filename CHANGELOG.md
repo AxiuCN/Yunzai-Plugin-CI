@@ -4,6 +4,11 @@
 
 ### 修复（未发布）
 
+- **Windows Redis 固定 tag**：`zkteco-home/redis-windows@8.12.0`（此前 `--depth 1` 直接跟个人仓库 HEAD）；`env.json` 的 `redis` 增加 `source` / `commit` / `sha256`，三平台都记来源
+- **制品改为白名单上传**：只收 `results.json`、`env.json`、`runner.log`、`bot.log`、`unit.log`、`redis.log`、`peer-frames.jsonl`；PR（含 fork）保留 3 天、push 保留 7 天（此前一律 7 天、整个 `logs/` 打包）
+- **新增 Step Summary**（`runner/summary.mjs` + workflow 步骤）：结论、失败原因、跳过原因直接写在运行页；没有 `results.json` 时说明「环境阶段就失败」
+- `ctx.framework.url` 与 `ctx.log.error` 补实现（此前契约里有、代码里没有）
+- 文档订正：结果路径（不读 `CI_RESULTS_PATH`）、`ctx.env` 结构、`ctx.log` 能力、`e2e.dirs`、死测试口径、macOS opt-in、第三方 action 清单、制品清单、`strict` 开关并不存在
 - **死测试判定默认开启**：零个场景、或全部场景 `unsupported` 都判失败（退出码 1）并写进 `results.json`；豁免只能写 `e2e.allowEmpty` / `e2e.allowAllUnsupported` / `--allow-all-unsupported`（此前只有自测显式传 `--fail-on-all-unsupported` 才判，消费者 CI 里全跳过仍判绿）
 - 显式 `--profile` 指向不存在的文件 → 契约错误（3），不再静默回退默认 profile；reusable workflow 的 `profile` 输入默认改为留空
 - `other.yaml` 补写 `masterQQ`：只写 `master` 时，读主人列表的插件逻辑在 CI 里一直走「无主人」分支

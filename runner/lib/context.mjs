@@ -57,6 +57,7 @@ export function createContext({ peer, framework, redisPort, pluginDir, profile, 
   const frameworkCtx = {
     root: framework.root,
     port: framework.port,
+    url: `http://127.0.0.1:${framework.port}`,
     readFile(rel) {
       return fs.readFileSync(path.join(framework.root, rel), "utf8")
     },
