@@ -54,9 +54,12 @@ test(
       const code = [
         'const { spawn } = require("child_process")',
         'const inner = "setTimeout(() => process.stdout.write(\"LATE-DATA\"), 300)"',
-        'spawn(process.execPath, ["-e", inner], { stdio: ["ignore", "inherit", "inherit"] })',
+        // 孙进程继承 stdout 并独立存活：父进程退出后它仍能往同一个管道里写
+        'const g = spawn(process.execPath, ["-e", inner], { stdio: ["ignore", "inherit", "inherit"], detached: true })',
+        "g.unref()",
         'process.stdout.write("EARLY-DATA")',
-        "process.exit(0)",
+        // 先让 EARLY 刷进管道再退出：POSIX 上 write 之后立刻 exit 会把写入截断
+        "setTimeout(() => process.exit(0), 100)",
       ].join("; ")
       const result = await runCommand(process.execPath, ["-e", code], { logFile, timeout: 30000 })
       assert.ok(result.stdout.includes("EARLY-DATA"), "退出前的输出丢了")

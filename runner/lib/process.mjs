@@ -4,6 +4,9 @@ import fs from "node:fs"
 import path from "node:path"
 import { EnvironmentError } from "./errors.mjs"
 
+/** 进程退出后最多再等这么久，收集仍留在管道里的输出（被子进程继承句柄时会用满）。 */
+const STDIO_DRAIN_MS = 2000
+
 /** 仅 `shell: true` 时使用：给参数加引号，避免空格与引号破坏命令行。 */
 function quote(value) {
   const str = String(value)
@@ -46,6 +49,7 @@ export function runCommand(command, args = [], options = {}) {
   child.stderr.on("data", chunk => handle(chunk, text => (stderr += text)))
   return new Promise((resolve, reject) => {
     let timer
+    let drainTimer
     let settled = false
     const closeStream = () =>
       new Promise(resolve => {
@@ -57,6 +61,7 @@ export function runCommand(command, args = [], options = {}) {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      clearTimeout(drainTimer)
       await closeStream()
       fn()
     }
@@ -79,8 +84,21 @@ export function runCommand(command, args = [], options = {}) {
       }, timeout)
     }
     child.once("error", error => finish(() => reject(error)))
-    // 听 close 而不是 exit：exit 只表示进程终止，stdio 可能还有数据在管道里
-    child.once("close", code => finish(() => resolve({ code, stdout, stderr })))
+    // exit 只表示进程终止，stdio 里可能还有数据；但也不能无限等 close——
+    // 子进程拉起的孙进程（pm2、Chrome）可能一直占着管道，那会挂住整轮运行。
+    // 折中：exit 之后最多再等 STDIO_DRAIN_MS 收尾，close 先到就立即结束。
+    child.once("exit", code => {
+      if (settled) return
+      // 两个收尾触发点：close 先到就立即结束；否则最多等 STDIO_DRAIN_MS
+      drainTimer = setTimeout(
+        () => finish(() => resolve({ code, stdout, stderr })),
+        STDIO_DRAIN_MS,
+      )
+      child.once("close", () => {
+        clearTimeout(drainTimer)
+        finish(() => resolve({ code, stdout, stderr }))
+      })
+    })
   })
 }
 
