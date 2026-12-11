@@ -170,7 +170,8 @@ jobs:
         run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
 
       - name: Cache pnpm store
-        uses: actions/cache@v7
+        # actions/cache 的 major 只到 v6（checkout / setup-node / upload-artifact 才有 v7）
+        uses: actions/cache@v6
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           # store 是内容寻址的，不需要精确 lockfile 哈希；要换分片改这里的 v1
