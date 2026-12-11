@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { spawnLogged, waitExit, waitPort, killTree } from "./process.mjs"
+import { spawnLogged, waitExit, waitClose, waitPort, killTree } from "./process.mjs"
 import { EnvironmentError } from "./errors.mjs"
 
 export async function startBot({ frameworkDir, port, logFile, log, env = {} }) {
@@ -37,6 +37,8 @@ export async function stopBot({ child, stream, port, log }) {
   }
   // 即使主进程已退出，也要清理它留下的进程树（Chrome/Worker 等）
   await killTree(child, { log })
+  // 等 stdio 排空再关流：崩溃现场的最后几行往往就在 exit 之后到达的缓冲里
+  await waitClose(child, 5000)
   await waitExit(child, 5000)
   stream?.end()
 }

@@ -64,10 +64,12 @@ test("pluginConfig 没配置时什么都不做", () => {
   assert.equal(writePluginConfig({ installedPlugin: "/nowhere", profile: {}, vars }), null)
 })
 test("不安全的包名不能作为安装目录名", () => {
-  for (const bad of ["..", ".", "", ".hidden", "..."]) {
+  for (const bad of ["..", ".", "", ".hidden", "...", "foo.", "CON", "con.txt", "LPT1"]) {
     assert.throws(() => pluginDirName(bad), ContractError, `${bad} 应该被拒绝`)
   }
   assert.equal(pluginDirName("meta-plugin"), "meta-plugin")
+  assert.equal(pluginDirName("console"), "console")
+  assert.equal(pluginDirName("com10"), "com10")
   assert.equal(pluginDirName("Axiu Plugin"), "Axiu__Plugin")
 })
 

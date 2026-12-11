@@ -4,6 +4,8 @@
 
 ### 修复（未发布）
 
+- **日志流按 stdio 关闭收尾**：`runCommand` 与 `stopBot` 从听 `exit` 改为等 `close`，避免退出后到达的输出被丢掉或写进已关闭的流（`ERR_STREAM_WRITE_AFTER_END` 是未捕获异常）；`spawnLogged` 在 stdio 关闭前不再接受写入
+- 插件目录名补 Windows 边界：拒绝以点结尾（`foo.` 与 `foo` 同目录，删目标会误伤）与保留设备名（`con`/`nul`/`com1` 等）
 - **命令执行默认不经过 shell**：Windows 上也改为参数数组直传，`&` `|` `^` 不再被 `cmd.exe` 解释（分支名 `feature&fix` 曾被截成两条命令）；只有 `pnpm` 这类 `.cmd` 显式 `shell: true`
 - **插件安装目录名做安全校验**：`package.json` 的 `name` 与 `plugin.installDir` 都必须是非 `.`/`..`/非空、不以点开头的单段名；此前包名写成 `..` 会让 `copyPlugin` 递归删掉框架目录
 - `Drop partial data` 改用规范化路径（`datacache` 步骤的输出），不再拿原始输入拼接

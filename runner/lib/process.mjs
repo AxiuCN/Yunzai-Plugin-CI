@@ -34,9 +34,12 @@ export function runCommand(command, args = [], options = {}) {
   const stream = logFile ? fs.createWriteStream(logFile, { flags: "a" }) : null
   let stdout = ""
   let stderr = ""
+  // 进程 exit 之后仍可能有 data：此时写已 end 的流会抛 ERR_STREAM_WRITE_AFTER_END，
+  // 而流上没有 error 监听 → 未捕获异常，直接把 runner 带崩。
+  let streamEnded = false
   const handle = (chunk, sink) => {
     if (capture) sink(chunk)
-    stream?.write(chunk)
+    if (!streamEnded && stream) stream.write(chunk)
     log?.(chunk.toString())
   }
   child.stdout.on("data", chunk => handle(chunk, text => (stdout += text)))
@@ -47,6 +50,7 @@ export function runCommand(command, args = [], options = {}) {
     const closeStream = () =>
       new Promise(resolve => {
         if (!stream) return resolve()
+        streamEnded = true
         stream.end(resolve)
       })
     const finish = async fn => {
@@ -61,22 +65,22 @@ export function runCommand(command, args = [], options = {}) {
         if (settled) return
         settled = true
         clearTimeout(timer)
+        // 先杀干净、再等 stdio 排空，最后才取快照——否则被杀前最后一段输出会被截掉
+        try {
+          await killTree(child)
+          await waitClose(child, 5000)
+        } catch {}
         const error = new Error(`命令超时：${command} ${args.join(" ")}`)
-        // 超时被杀也要留下已产出的输出，调用方才有东西写进 unit.log / 结果
         error.timedOut = true
         error.stdout = stdout
         error.stderr = stderr
-        try {
-          await killTree(child)
-          await waitExit(child, 5000)
-          await closeStream()
-        } finally {
-          reject(error)
-        }
+        await closeStream()
+        reject(error)
       }, timeout)
     }
     child.once("error", error => finish(() => reject(error)))
-    child.once("exit", code => finish(() => resolve({ code, stdout, stderr })))
+    // 听 close 而不是 exit：exit 只表示进程终止，stdio 可能还有数据在管道里
+    child.once("close", code => finish(() => resolve({ code, stdout, stderr })))
   })
 }
 
@@ -100,12 +104,17 @@ export function spawnLogged(command, args, { cwd, env, logFile, prefix = "" }) {
     // POSIX 下建独立进程组，killTree 才能用 -pid 收掉 Chrome 等孙进程
     detached: process.platform !== "win32",
   })
+  let ended = false
   const pipe = chunk => {
-    stream?.write(chunk)
+    if (!ended && stream) stream.write(chunk)
     if (prefix) process.stdout.write(`[${prefix}] ${chunk}`)
   }
   child.stdout.on("data", pipe)
   child.stderr.on("data", pipe)
+  // stdio 全关之后才不会有新数据；在那之前调用方不能 end 日志流
+  child.once("close", () => {
+    ended = true
+  })
   return { child, stream }
 }
 
@@ -124,6 +133,21 @@ function groupAlive(pid) {
   } catch {
     return false
   }
+}
+
+/**
+ * 等子进程的 stdio 关闭（`close` 事件）。`exit` 只代表进程终止，
+ * 管道里可能还有没读完的输出——这时关日志流就会丢掉尾巴。
+ */
+export function waitClose(child, timeout = 15000) {
+  if (!child) return Promise.resolve(null)
+  return new Promise(resolve => {
+    const timer = setTimeout(() => resolve(null), timeout)
+    child.once("close", (code, signal) => {
+      clearTimeout(timer)
+      resolve(code ?? (signal ? 0 : null))
+    })
+  })
 }
 
 export function waitExit(child, timeout = 15000) {

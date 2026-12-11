@@ -72,12 +72,23 @@ export function readPackageName(dir) {
  * 包名或 installDir 来自仓库内容，拼接后 `plugins/..` 会指到 frameworkDir，
  * 而 copyPlugin 会先递归删掉目标目录——那是删库级别的误伤。
  */
+/** Windows 保留设备名：以这些名字命名的目录会被当成设备，无法正常创建/删除。 */
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+
 export function pluginDirName(value, { source = "插件包名" } = {}) {
   const name = String(value ?? "").replace(/[^A-Za-z0-9._-]/g, "__")
   if (!name || name === "." || name === ".." || name.startsWith(".")) {
     throw new ContractError(
       `${source}不能作为插件目录名：${value}；请在 ci/profile.mjs 里写合法的 plugin.installDir`,
     )
+  }
+  // Windows 会忽略末尾的点：`foo.` 与 `foo` 落到同一个目录，删目标时可能误删已有目录
+  if (name.endsWith(".")) {
+    throw new ContractError(`${source}不能以点结尾（Windows 会忽略末尾的点）：${value}`)
+  }
+  // `con` / `con.txt` 这类在 Windows 上是设备名，不是目录
+  if (WINDOWS_RESERVED.test(name.split(".")[0])) {
+    throw new ContractError(`${source}是 Windows 保留设备名：${value}`)
   }
   return name
 }
