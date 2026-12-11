@@ -50,18 +50,22 @@ process.env.TZ ??= "Asia/Shanghai"
 const args = parseArgs()
 const command = args._[0] || "run"
 
-// Ctrl+C / 外部终止时走同一套 teardown：否则 finally 不执行，Redis 与 bot 会留在本机
+// Ctrl+C / 外部终止时走同一套 teardown：否则 finally 不执行，Redis、bot、数据脚本都会留在本机
 let abortHandler = null
+let interrupted = null
 function onSignal(signal) {
+  interrupted = signal
   const handler = abortHandler
   abortHandler = null
   const code = signal === "SIGINT" ? 130 : 143
-  const exit = () => process.exit(code)
-  if (!handler) return exit()
+  // 协作清理最长等 15 秒；清理卡住就硬退，别让 Ctrl+C 看起来没反应
+  const force = setTimeout(() => process.exit(code), 15000)
+  force.unref?.()
+  if (!handler) return process.exit(code)
   Promise.resolve()
     .then(handler)
     .catch(() => {})
-    .finally(exit)
+    .finally(() => process.exit(code))
 }
 // 只注册当前平台真的有的信号：SIGBREAK 只存在于 Windows，
 // 在 Linux 上 process.on("SIGBREAK") 会抛 ERR_UNKNOWN_SIGNAL。
@@ -80,6 +84,12 @@ function numberArg(name, fallback) {
 
 /** 统一退出：--expect-exit 用于负例自测。 */
 function finish(exitCode) {
+  // 被中断时不按测试结果码退，避免「Ctrl+C 之后报了 1」这种误导
+  if (interrupted) {
+    const code = interrupted === "SIGINT" ? 130 : 143
+    console.error(`已中断（${interrupted}），退出码 ${code}`)
+    process.exit(code)
+  }
   const expected = args["expect-exit"] === undefined ? null : Number(args["expect-exit"])
   if (expected !== null) {
     if (exitCode === expected) {
@@ -486,11 +496,23 @@ async function runDataMaintenance() {
   let exitCode = 0
   let stage = "contract"
   let results = null
+  // 数据脚本可能跑很久，取消是正常操作：中断时先杀脚本进程树，再把结果落盘
+  const controller = new AbortController()
+  let flowDone
+  const flowFinished = new Promise(resolve => {
+    flowDone = resolve
+  })
+  abortHandler = () => {
+    log.warn("[data] 收到中断信号，终止数据脚本")
+    controller.abort()
+    return flowFinished
+  }
 
   try {
     const profile = await loadProfile({
       pluginDir,
       profilePath: args.profile || "ci/profile.mjs",
+      explicit: Boolean(args.profile),
     })
     const sourceDir = path.join(pluginDir, profile.plugin.dir || ".")
     const pluginName = readPackageName(sourceDir)
@@ -600,6 +622,7 @@ async function runDataMaintenance() {
         CI_LOGS_DIR: logsDir,
       },
       log: chunk => process.stdout.write(chunk),
+      signal: controller.signal,
     })
     const ms = Date.now() - started
     if (run.code === 0 && dataPath) {
@@ -621,9 +644,18 @@ async function runDataMaintenance() {
     exitCode = exitCodeOf(error, stage)
     log.error(`[data] 失败（${stage}）：${error?.stack || error}`)
     const timedOut = /超时/.test(String(error?.message || ""))
-    if (results) finishDataResults(results, { code: null, ms: 0, timedOut })
+    if (results) {
+      finishDataResults(results, {
+        code: null,
+        ms: 0,
+        timedOut,
+        interrupted: Boolean(error?.interrupted),
+      })
+    }
   } finally {
+    abortHandler = null
     if (results) writeDataResults(path.join(logsDir, "data-results.json"), results)
+    flowDone()
     log.info(`耗时：${Date.now() - startedAt}ms`)
     if (!keep) {
       await new Promise(resolve => setTimeout(resolve, 300))

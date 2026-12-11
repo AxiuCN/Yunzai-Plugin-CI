@@ -514,3 +514,71 @@ jobs:
         if: always()
         shell: bash
         run: rm -rf "$RUNNER_TEMP/ci-unknown"
+
+  # 数据模式的中断路径只能在 Linux 上真发信号验证（Windows 的 SIGINT 不会进 JS 处理器）
+  data-interrupt:
+    name: Data mode interrupt
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          check-latest: true
+      - name: SIGINT must stop the data script and still write results
+        shell: bash
+        run: |
+          work="$RUNNER_TEMP/ci-interrupt"
+          node runner/cli.mjs data \
+            --plugin-dir fixtures/plugin-data \
+            --script ci/slow.mjs \
+            --work-dir "$work" \
+            --skip-install \
+            --keep &
+          runner=$!
+
+          # 等脚本真正跑起来（先要 clone 框架），最多 120s
+          marker="$work/framework/plugins/plugin-data/slow.started"
+          for i in $(seq 1 240); do
+            [ -f "$marker" ] && break
+            sleep 0.5
+          done
+          if [ ! -f "$marker" ]; then
+            echo "::error::数据脚本没有启动"
+            kill -9 $runner 2>/dev/null || true
+            exit 1
+          fi
+          script_pid="$(cat "$marker")"
+
+          kill -INT $runner
+          set +e
+          wait $runner
+          code=$?
+          set -e
+          echo "runner exit=$code, script pid=$script_pid"
+          if [ "$code" -ne 130 ]; then
+            echo "::error::中断后应以 130 退出，实际 $code"
+            exit 1
+          fi
+
+          # 脚本进程必须已经被清理
+          if kill -0 "$script_pid" 2>/dev/null; then
+            echo "::error::数据脚本仍在运行：$script_pid"
+            kill -9 "$script_pid" 2>/dev/null || true
+            exit 1
+          fi
+
+          node -e '
+            const fs = require("fs")
+            const file = process.env.RUNNER_TEMP + "/ci-interrupt/logs/data-results.json"
+            if (!fs.existsSync(file)) throw new Error("中断后没有写 data-results.json")
+            const r = JSON.parse(fs.readFileSync(file, "utf8"))
+            if (r.script.interrupted !== true) throw new Error("data-results 没有标记 interrupted")
+            if (r.ok !== false) throw new Error("中断不应算成功")
+            console.log("data interrupt OK")
+          '
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/ci-interrupt"

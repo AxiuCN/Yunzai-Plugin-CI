@@ -4,6 +4,8 @@
 
 ### 修复（未发布）
 
+- **data 模式支持中断**：Ctrl+C / SIGTERM 会终止数据脚本的进程树（原来只 `process.exit`，脚本会留在后台），`data-results.json` 仍写出并标记 `script.interrupted`，退出码 130/143；清理最长等 15 秒后硬退
+- **data 模式的 `--profile` 与 `run` 对齐**：显式指定但文件不存在按契约错误（3）失败，不再静默回退默认 profile
 - **启动超时不再被当成成功**：`startBot` 原先把 `waitExit` 超时返回的 `null` 当成正常兑现，框架活着但端口始终不监听时会继续跑单测/e2e；现在明确按环境错误（2）失败，并抽出 `bootTimeout` 便于测试
 - **数据回写的符号链接越界**：`--data-path` 除词法路径外还检查「最近已存在祖先」的真实路径，`cache` 指向目录外时按契约错误拒绝，不再穿过链接删除外部数据
 - **Redis 错误响应按 reject 语义**：`-ERR ...` 不再当返回值 resolve，与真实客户端一致

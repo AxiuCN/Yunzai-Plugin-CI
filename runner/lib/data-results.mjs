@@ -17,11 +17,13 @@ export function createDataResults({ plugin, script, env = null }) {
   }
 }
 
-export function finishDataResults(results, { code, ms, timedOut = false }) {
+export function finishDataResults(results, { code, ms, timedOut = false, interrupted = false }) {
   results.script.code = code
   results.script.ms = ms
   results.script.timedOut = Boolean(timedOut)
-  results.ok = code === 0 && !timedOut
+  // interrupted：被 Ctrl+C / SIGTERM 主动终止，既不是成功也不是测试失败
+  if (interrupted) results.script.interrupted = true
+  results.ok = code === 0 && !timedOut && !interrupted
   return results
 }
 

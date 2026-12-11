@@ -20,7 +20,7 @@ function quote(value) {
  * 只有 `pnpm` 这类 `.cmd` 脚本需要 `shell: true`（Node 不允许直接 spawn .cmd）。
  */
 export function runCommand(command, args = [], options = {}) {
-  const { cwd, env, timeout = 0, log, logFile, capture = true, shell = false } = options
+  const { cwd, env, timeout = 0, log, logFile, capture = true, shell = false, signal } = options
   const useShell = Boolean(shell)
   const shellCommand = useShell ? `${quote(command)} ${args.map(quote).join(" ")}` : null
   const child = spawn(useShell ? shellCommand : command, useShell ? [] : args, {
@@ -82,6 +82,27 @@ export function runCommand(command, args = [], options = {}) {
         await closeStream()
         reject(error)
       }, timeout)
+    }
+    // 外部中断（Ctrl+C / SIGTERM）：先杀进程树，再把已产出的输出一起返回
+    const abortCommand = async () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      clearTimeout(drainTimer)
+      const error = new Error(`命令被中断：${command} ${args.join(" ")}`)
+      error.interrupted = true
+      try {
+        await killTree(child)
+        await waitClose(child, 5000)
+      } catch {}
+      error.stdout = stdout
+      error.stderr = stderr
+      await closeStream()
+      reject(error)
+    }
+    if (signal) {
+      if (signal.aborted) abortCommand()
+      else signal.addEventListener("abort", () => abortCommand(), { once: true })
     }
     child.once("error", error => finish(() => reject(error)))
     // exit 只表示进程终止，stdio 里可能还有数据；但也不能无限等 close——
