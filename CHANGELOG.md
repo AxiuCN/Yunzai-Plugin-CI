@@ -4,6 +4,9 @@
 
 ### 修复（未发布）
 
+- **启动超时不再被当成成功**：`startBot` 原先把 `waitExit` 超时返回的 `null` 当成正常兑现，框架活着但端口始终不监听时会继续跑单测/e2e；现在明确按环境错误（2）失败，并抽出 `bootTimeout` 便于测试
+- **数据回写的符号链接越界**：`--data-path` 除词法路径外还检查「最近已存在祖先」的真实路径，`cache` 指向目录外时按契约错误拒绝，不再穿过链接删除外部数据
+- **Redis 错误响应按 reject 语义**：`-ERR ...` 不再当返回值 resolve，与真实客户端一致
 - **日志流按 stdio 关闭收尾**：`runCommand` 在 `exit` 后最多再等 2s 让管道排空（`close` 先到则立即结束，避免被常驻孙进程挂住），`stopBot` 等 `close` 再关流；写入前检查流是否已结束，避免 `ERR_STREAM_WRITE_AFTER_END`（未捕获异常）；`spawnLogged` 在 stdio 关闭前不再接受写入
 - 插件目录名补 Windows 边界：拒绝以点结尾（`foo.` 与 `foo` 同目录，删目标会误伤）与保留设备名（`con`/`nul`/`com1` 等）
 - **命令执行默认不经过 shell**：Windows 上也改为参数数组直传，`&` `|` `^` 不再被 `cmd.exe` 解释（分支名 `feature&fix` 曾被截成两条命令）；只有 `pnpm` 这类 `.cmd` 显式 `shell: true`

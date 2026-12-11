@@ -52,7 +52,10 @@ export class RespClient {
       const parsed = this.parseOne(this.buffer)
       if (!parsed) break
       this.buffer = parsed.rest
-      this.waiters.shift().resolve(parsed.value)
+      const waiter = this.waiters.shift()
+      // RESP 的 `-ERR ...` 表示命令失败，不是返回值；跟真实客户端一样按 reject 语义处理
+      if (parsed.value instanceof Error) waiter.reject(parsed.value)
+      else waiter.resolve(parsed.value)
     }
   }
 

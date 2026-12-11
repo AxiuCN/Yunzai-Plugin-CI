@@ -1,10 +1,44 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import net from "node:net"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { startRedis } from "../lib/redis.mjs"
+import { RespClient, startRedis } from "../lib/redis.mjs"
 import { EnvironmentError } from "../lib/errors.mjs"
+
+function fakeServer(reply) {
+  return new Promise(resolve => {
+    const server = net.createServer(socket => {
+      socket.on("data", () => socket.write(reply))
+    })
+    server.listen(0, "127.0.0.1", () => resolve({ server, port: server.address().port }))
+  })
+}
+
+test("Redis 的错误响应按 reject 处理，与真实客户端一致", async () => {
+  const { server, port } = await fakeServer("-ERR unknown command 'NOPE'\r\n")
+  const client = new RespClient({ port })
+  try {
+    await client.connect(2000)
+    await assert.rejects(client.command("NOPE"), /unknown command/)
+  } finally {
+    await client.close()
+    await new Promise(resolve => server.close(resolve))
+  }
+})
+
+test("正常响应仍然 resolve", async () => {
+  const { server, port } = await fakeServer("+PONG\r\n")
+  const client = new RespClient({ port })
+  try {
+    await client.connect(2000)
+    assert.equal(await client.command("PING"), "PONG")
+  } finally {
+    await client.close()
+    await new Promise(resolve => server.close(resolve))
+  }
+})
 
 test("Redis 可执行文件不存在时立即失败，不空等 30 秒", { timeout: 15000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yci-redis-"))
