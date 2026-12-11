@@ -5,7 +5,7 @@
 ### 修复（未发布）
 
 - **Windows Redis 增加 sha256 校验**：期望值写死在 workflow，不匹配即失败（此前只记录不校验）
-- **自测补齐覆盖**：新增 `port-conflict`（H1 的云端守卫）、`crash`、`unknown-action` 三个 job；`negative` 不再只比退出码，改为断言 `results.json` 的失败场景与原因；`timeout-isolation` 扩到 Windows；所有 job 补 `timeout-minutes`
+- **自测补齐覆盖**：新增 `port-conflict`（H1 的云端守卫）、`crash`、`unknown-action` 三个 job；`negative` 不再只比退出码，改为断言 `results.json` 的失败场景与原因，并扩到 Node 24/26 两代；`timeout-isolation` 扩到 Windows；所有 job 补 `timeout-minutes`
 - **框架基线**：新增 `.github/framework-baseline.txt`，push/PR 的 smoke 跑「最近一次通过自测的 TRSS commit」，定时任务跑最新 main 抓上游漂移；基线人工更新
 - 修 `env.json` 的 `redis.sha256` 带前导 `\` 的问题：Git Bash 的 `sha256sum` 对含反斜杠的 Windows 路径会转义整行输出；workflow 去掉转义，runner 侧再归一化为 64 位十六进制（长度不对记 `null`）
 - profile 新增可选 `plugin.installDir`：装进 `plugins/` 的目录名可与 `package.json` 的 `name` 不同（默认仍取 name，行为不变）

@@ -72,18 +72,20 @@ jobs:
       framework-ref: ${{ needs.baseline.outputs.ref }}
       upload-artifacts: false
   negative:
-    name: Negative / ${{ matrix.os }}
+    name: Negative / ${{ matrix.os }} / node${{ matrix.node }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        # 负例是「必须失败」的路径，Node 24/26 都要走一遍：断言解析、退出码分层在两代运行时下一致
+        node: [24, 26]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           check-latest: true
       - name: Setup pnpm
         shell: bash
