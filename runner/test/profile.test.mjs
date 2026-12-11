@@ -79,3 +79,49 @@ test("installDir 传路径分隔符按契约错误处理", async () => {
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+async function loadFrom(contents) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yci-profile-"))
+  try {
+    fs.mkdirSync(path.join(dir, "ci"), { recursive: true })
+    fs.writeFileSync(path.join(dir, "ci/profile.mjs"), contents)
+    return await loadProfile({ pluginDir: dir })
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test("e2e.dirs 必须是数组", async () => {
+  await assert.rejects(
+    loadFrom(`export default { schema: 1, e2e: { dirs: "test/e2e" } }`),
+    (error) => error instanceof ContractError && /e2e\.dirs 必须是数组/.test(error.message),
+  )
+})
+
+test("e2e.dirs 不接受绝对路径", async () => {
+  await assert.rejects(
+    loadFrom(`export default { schema: 1, e2e: { dirs: ["/abs"] } }`),
+    (error) => error instanceof ContractError && /相对插件目录/.test(error.message),
+  )
+})
+
+test("超时必须是正数", async () => {
+  await assert.rejects(
+    loadFrom(`export default { schema: 1, e2e: { timeouts: { scenario: -1 } } }`),
+    (error) => error instanceof ContractError && /正数/.test(error.message),
+  )
+  await assert.rejects(
+    loadFrom(`export default { schema: 1, e2e: { timeouts: { expect: "abc" } } }`),
+    (error) => error instanceof ContractError && /正数/.test(error.message),
+  )
+})
+
+test("plugin.dir 不能越出插件目录", async () => {
+  await assert.rejects(
+    loadFrom(`export default { schema: 1, plugin: { dir: "../outside" } }`),
+    (error) => error instanceof ContractError && /plugin\.dir 越界/.test(error.message),
+  )
+  await assert.rejects(
+    loadFrom(`export default { schema: 1, plugin: { dir: "/abs" } }`),
+    (error) => error instanceof ContractError && /必须是相对路径/.test(error.message),
+  )
+})

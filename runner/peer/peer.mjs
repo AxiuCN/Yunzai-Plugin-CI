@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { ok, fail, ActionError } from "./envelope.mjs"
-import { normalizeMessage, textOf, at as atSegment, text as textSegment } from "./segments.mjs"
+import { normalizeMessage, textOf, toCqString, at as atSegment, text as textSegment } from "./segments.mjs"
 import { createActions } from "./actions.mjs"
 import { TestFailure } from "../lib/errors.mjs"
 
@@ -397,7 +397,7 @@ export class OneBotPeer {
       font: 0,
       sender: this.senderOf(groupId, userId),
       message,
-      raw_message: text,
+      raw_message: toCqString(message),
     })
     return { groupId, userId }
   }
@@ -414,17 +414,19 @@ export class OneBotPeer {
       font: 0,
       sender: this.senderOf(null, userId),
       message,
-      raw_message: text,
+      raw_message: toCqString(message),
     })
     return { userId }
   }
 
   senderOf(groupId, userId) {
-    const group = this.identity.groups.find(item => item.id === groupId)
+    const group = groupId === null ? null : this.identity.groups.find(item => item.id === groupId)
     const member = group?.members.find(item => item.id === userId)
+    // 私聊没有群成员表：昵称从 identity.friends 取，否则真实事件里的 nickname 只能退回号码
+    const friend = this.identity.friends.find(item => item.id === userId)
     return {
       user_id: Number(userId),
-      nickname: member?.nickname || userId,
+      nickname: member?.nickname || friend?.nickname || userId,
       card: member?.card || "",
       role: member?.role || "member",
     }

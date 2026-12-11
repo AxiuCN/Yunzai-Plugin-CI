@@ -4,6 +4,16 @@
 
 ### 修复（未发布）
 
+- **数据缓存路径增加真实路径校验**：`plugin/` 里的符号链接不能把缓存路径带出目录（该路径会交给 `actions/cache`，恢复失败时还要 `rm -rf`）；与数据回写共用同一套 `assertRealInside`
+- **Ubuntu 安装中文字体**：`fonts-noto-cjk` / `fonts-noto-color-emoji`，与文档一致；缺字体会让渲染类插件的图片中文变方块
+- **companion 的 `submodules` 真正生效**：CLI 两处克隆都改走 `cloneCompanions`（此前声明支持但没传参）
+- **`data-cache-key` / `data-cache-path` 必须成对**：只配一个时 `prepare` 直接失败，不再静默跳过缓存
+- **`CI_NPM_REGISTRY` 生效**：作为 `pnpm install --registry` 传入，并记录到 `env.json` 的 `tools`
+- **peer 事件更接近真实 OneBot**：`raw_message` 由消息段还原成 CQ 串（不再只有纯文本）；私聊 `sender.nickname` 取 `identity.friends`
+- **日志收尾等落盘**：`log.close()` 返回 Promise，CLI 等它完成再退出，避免最后几行（汇总、teardown）丢失
+- **场景模块加载也受超时约束**：顶层 await 卡住时按场景超时失败，不再挂到 Actions 总超时
+- **profile 字段严格校验**：`e2e.dirs` 必须是相对路径数组、超时必须为正数、`plugin.dir` 不得越出插件目录
+- **记录 pnpm 版本**：`env.json` 增加 `tools.pnpm`；补 pnpm store 缓存
 - **data 模式支持中断**：Ctrl+C / SIGTERM 会终止数据脚本的进程树（原来只 `process.exit`，脚本会留在后台），`data-results.json` 仍写出并标记 `script.interrupted`，退出码 130/143；清理最长等 15 秒后硬退
 - **data 模式的 `--profile` 与 `run` 对齐**：显式指定但文件不存在按契约错误（3）失败，不再静默回退默认 profile
 - **启动超时不再被当成成功**：`startBot` 原先把 `waitExit` 超时返回的 `null` 当成正常兑现，框架活着但端口始终不监听时会继续跑单测/e2e；现在明确按环境错误（2）失败，并抽出 `bootTimeout` 便于测试

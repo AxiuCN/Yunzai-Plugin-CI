@@ -50,6 +50,25 @@ export async function cloneFramework({ dir, ref, repo = DEFAULT_REPO, log }) {
   await cloneRepo({ repo, ref, dir, log })
 }
 
+
+/**
+ * 克隆 profile.companions 声明的仓库。抽出来是为了让「companion 的 submodules 有没有真的传下去」
+ * 能被单测盯住——之前 CLI 里漏传，配置写了也不生效。
+ */
+export async function cloneCompanions({ companions, frameworkDir, log, clone = cloneRepo }) {
+  for (const companion of companions) {
+    if (!companion?.repo || !companion?.dir) {
+      throw new ContractError("companions 需要 repo 与 dir")
+    }
+    await clone({
+      repo: companion.repo,
+      ref: companion.ref || null,
+      dir: path.join(frameworkDir, "plugins", companion.dir),
+      submodules: companion.submodules === true,
+      log,
+    })
+  }
+}
 export function frameworkCommit(dir) {
   try {
     return execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
@@ -124,12 +143,23 @@ export function appendBuiltDependencies(frameworkDir, packages) {
   fs.writeFileSync(file, content)
 }
 
-export async function installDependencies({ frameworkDir, log }) {
-  log?.("[install] pnpm install\n")
+/** pnpm install 的参数；registry 只在显式配置时覆盖（默认沿用框架自己的 .npmrc）。 */
+export function installArgs({ registry = "" } = {}) {
+  const args = ["install", "--no-frozen-lockfile", "--reporter=append-only"]
+  if (registry) args.push(`--registry=${registry}`)
+  return args
+}
+
+export async function installDependencies({
+  frameworkDir,
+  log,
+  registry = process.env.CI_NPM_REGISTRY || "",
+}) {
+  log?.(`[install] pnpm install${registry ? `（registry=${registry}）` : ""}\n`)
   try {
     return await runOrThrow(
       "pnpm",
-      ["install", "--no-frozen-lockfile", "--reporter=append-only"],
+      installArgs({ registry }),
       // pnpm 在 Windows 上是 .cmd，只能经 shell 执行；参数是固定字面量，不拼用户输入
       { cwd: frameworkDir, log, timeout: INSTALL_TIMEOUT, shell: process.platform === "win32" },
     )

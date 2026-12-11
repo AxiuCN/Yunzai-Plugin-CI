@@ -16,6 +16,11 @@ export function createLogger({ file, echo = true } = {}) {
     warn: (...a) => write("warn", a),
     error: (...a) => write("error", a),
     debug: (...a) => write("debug", a),
-    close: () => stream?.end(),
+    // 等 'finish' 再算关闭：紧接着 process.exit 时，没落盘的最后几行会丢
+    close: () =>
+      new Promise(resolve => {
+        if (!stream) return resolve()
+        stream.end(resolve)
+      }),
   }
 }

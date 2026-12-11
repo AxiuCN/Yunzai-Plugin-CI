@@ -31,6 +31,40 @@ function normalizeId(value, field) {
   return str
 }
 
+/** 场景目录：必须是相对路径数组；写成字符串会被逐字符遍历，必须在加载期就拦住。 */
+function normalizeDirs(value) {
+  if (value === undefined) return ["test/e2e"]
+  if (!Array.isArray(value)) throw new ContractError("profile.e2e.dirs 必须是数组，例如 [\"test/e2e\"]")
+  return value.map(dir => {
+    const text = String(dir ?? "")
+    if (!text.trim()) throw new ContractError(`profile.e2e.dirs 里有空项：${JSON.stringify(dir)}`)
+    if (path.isAbsolute(text)) throw new ContractError(`profile.e2e.dirs 必须是相对插件目录的路径：${text}`)
+    return text
+  })
+}
+
+/** 超时：必须是正的有限数值（毫秒）。 */
+function positiveMs(value, name, fallback) {
+  if (value === undefined) return fallback
+  const ms = Number(value)
+  if (!Number.isFinite(ms) || ms <= 0) {
+    throw new ContractError(`profile.${name} 必须是正数（毫秒）：${value}`)
+  }
+  return ms
+}
+
+/** 插件源码目录：必须留在插件仓库内。 */
+function normalizePluginDir(value, pluginDir) {
+  const dir = String(value ?? ".")
+  if (path.isAbsolute(dir)) throw new ContractError(`profile.plugin.dir 必须是相对路径：${dir}`)
+  const resolved = path.resolve(pluginDir, dir)
+  const rel = path.relative(pluginDir, resolved)
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new ContractError(`profile.plugin.dir 越界：${dir}`)
+  }
+  return dir
+}
+
 function normalizeMember(member, groupId) {
   const id = normalizeId(member?.id ?? member?.user_id, `group ${groupId} member.id`)
   return {
@@ -114,7 +148,7 @@ export async function loadProfile({ pluginDir, profilePath = "ci/profile.mjs", e
     env,
     pluginConfig: raw.pluginConfig ?? null,
     plugin: {
-      dir: raw.plugin?.dir ?? ".",
+      dir: normalizePluginDir(raw.plugin?.dir, pluginDir),
       installDir: normalizeInstallDir(raw.plugin?.installDir),
     },
     companions: asArray(raw.companions, "companions"),
@@ -125,13 +159,13 @@ export async function loadProfile({ pluginDir, profilePath = "ci/profile.mjs", e
     identity,
     fixtures: asArray(raw.fixtures, "fixtures"),
     e2e: {
-      dirs: raw.e2e?.dirs ?? ["test/e2e"],
+      dirs: normalizeDirs(raw.e2e?.dirs),
       requiresSecrets: asArray(raw.e2e?.requiresSecrets, "e2e.requiresSecrets"),
       allowEmpty: Boolean(raw.e2e?.allowEmpty),
       allowAllUnsupported: Boolean(raw.e2e?.allowAllUnsupported),
       timeouts: {
-        scenario: Number(raw.e2e?.timeouts?.scenario ?? 60000),
-        expect: Number(raw.e2e?.timeouts?.expect ?? 10000),
+        scenario: positiveMs(raw.e2e?.timeouts?.scenario, "e2e.timeouts.scenario", 60000),
+        expect: positiveMs(raw.e2e?.timeouts?.expect, "e2e.timeouts.expect", 10000),
       },
     },
     raw,

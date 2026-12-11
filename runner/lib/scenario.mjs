@@ -15,12 +15,28 @@ export function discoverScenarios({ pluginDir, dirs }) {
   return files
 }
 
-export async function loadScenario(file) {
+/**
+ * 加载场景模块。模块顶层 await 卡住时 import 永不返回，
+ * 所以这里也要限时——否则一个坏场景能把整个 job 挂到 Actions 总超时。
+ */
+export async function loadScenario(file, { timeout = 60000 } = {}) {
   let mod
+  let timer
   try {
-    mod = await import(pathToFileURL(file).href + `?t=${Date.now()}`)
+    mod = await Promise.race([
+      import(pathToFileURL(file).href + `?t=${Date.now()}`),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new TestFailure(`场景模块加载超时（${timeout}ms）：${file}`)),
+          timeout,
+        )
+      }),
+    ])
   } catch (error) {
+    if (error instanceof TestFailure) throw error
     throw new ContractError(`加载场景失败：${file}\n${error?.stack || error}`)
+  } finally {
+    clearTimeout(timer)
   }
   if (typeof mod.default !== "function") {
     throw new ContractError(`场景必须默认导出函数：${file}`)

@@ -67,6 +67,14 @@ jobs:
           path: .ci-harness
           persist-credentials: false
 
+      - name: Validate cache inputs
+        shell: bash
+        # key / path 只配一个时不能静默跳过：那等于「以为接了缓存，其实没接」
+        env:
+          DATA_CACHE_KEY: ${{ inputs.data-cache-key }}
+          DATA_CACHE_PATH: ${{ inputs.data-cache-path }}
+        run: node .ci-harness/runner/validate-cache-inputs.mjs
+
       - name: Validate platforms
         id: platforms
         shell: bash
@@ -156,12 +164,28 @@ jobs:
         shell: bash
         run: npm install -g pnpm
 
+      - name: Resolve pnpm store
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v7
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          # store 是内容寻址的，不需要精确 lockfile 哈希；要换分片改这里的 v1
+          key: pnpm-store-v1-${{ runner.os }}-node${{ matrix.node }}
+          restore-keys: |
+            pnpm-store-v1-${{ runner.os }}-node${{ matrix.node }}-
+            pnpm-store-v1-${{ runner.os }}-
+
       - name: Setup Redis (Ubuntu)
         if: runner.os == 'Linux'
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y redis-server
+          # 中文字体：渲染类插件缺字体会把中文画成方块，甚至「图出了但内容是坏的」
+          sudo apt-get install -y redis-server fonts-noto-cjk fonts-noto-color-emoji
           sudo systemctl stop redis-server 2>/dev/null || true
           echo "CI_REDIS_SOURCE=apt:redis-server" >> "$GITHUB_ENV"
 

@@ -6,7 +6,7 @@ import { createLogger } from "./lib/log.mjs"
 import { loadProfile } from "./lib/profile.mjs"
 import {
   cloneFramework,
-  cloneRepo,
+  cloneCompanions,
   copyPlugin,
   readPackageName,
   writeConfigs,
@@ -30,7 +30,7 @@ import {
   finalizeResults,
   writeResults,
 } from "./lib/results.mjs"
-import { writeEnv, normalizeSha256 } from "./lib/env.mjs"
+import { writeEnv, normalizeSha256, pnpmVersion } from "./lib/env.mjs"
 import { ContractError, EnvironmentError, TestFailure } from "./lib/errors.mjs"
 import { runCommand, assertPortFree } from "./lib/process.mjs"
 import { prepareWorkDir, removeWorkDir } from "./lib/workdir.mjs"
@@ -149,7 +149,7 @@ async function runTests() {
     }).catch(() => {})
     await stopRedis({ port: redisPort, child: redisChild }).catch(() => {})
     log.info(`耗时：${Date.now() - startedAt}ms（中断）`)
-    log.close()
+    await log.close()
   }
 
   try {
@@ -201,17 +201,11 @@ async function runTests() {
       })
     }
 
-    for (const companion of profile.companions) {
-      if (!companion?.repo || !companion?.dir) {
-        throw new ContractError("companions 需要 repo 与 dir")
-      }
-      await cloneRepo({
-        repo: companion.repo,
-        ref: companion.ref || null,
-        dir: path.join(frameworkDir, "plugins", companion.dir),
-        log: message => log.info(String(message).trim()),
-      })
-    }
+    await cloneCompanions({
+      companions: profile.companions,
+      frameworkDir,
+      log: message => log.info(String(message).trim()),
+    })
 
     const sourceDir = path.join(pluginDir, profile.plugin.dir || ".")
     const pluginName = readPackageName(sourceDir)
@@ -280,6 +274,10 @@ async function runTests() {
       file: path.join(logsDir, "env.json"),
       extra: {
         framework: { commit: frameworkCommit(frameworkDir) },
+        tools: {
+          pnpm: pnpmVersion(),
+          npmRegistry: process.env.CI_NPM_REGISTRY || null,
+        },
         redis: {
           version: await redisVersion(redisPort),
           source: process.env.CI_REDIS_SOURCE || null,
@@ -356,7 +354,7 @@ async function runTests() {
       const file = files[fileIndex]
       let scenario
       try {
-        scenario = await loadScenario(file)
+        scenario = await loadScenario(file, { timeout: profile.e2e.timeouts.scenario })
       } catch (error) {
         // 单个场景文件坏掉不该让整轮没有结果：记它失败，继续跑其余场景
         const name = path.basename(file, ".e2e.mjs")
@@ -472,7 +470,7 @@ async function runTests() {
     } else {
       log.info(`保留工作目录：${workDir}`)
     }
-    log.close()
+    await log.close()
   }
 
   return exitCode
@@ -543,17 +541,11 @@ async function runDataMaintenance() {
       })
     }
 
-    for (const companion of profile.companions) {
-      if (!companion?.repo || !companion?.dir) {
-        throw new ContractError("companions 需要 repo 与 dir")
-      }
-      await cloneRepo({
-        repo: companion.repo,
-        ref: companion.ref || null,
-        dir: path.join(frameworkDir, "plugins", companion.dir),
-        log: message => log.info(String(message).trim()),
-      })
-    }
+        await cloneCompanions({
+      companions: profile.companions,
+      frameworkDir,
+      log: message => log.info(String(message).trim()),
+    })
 
     const installedPlugin = copyPlugin({
       source: sourceDir,
@@ -589,6 +581,10 @@ async function runDataMaintenance() {
       file: path.join(logsDir, "env.json"),
       extra: {
         framework: { commit: frameworkCommit(frameworkDir) },
+        tools: {
+          pnpm: pnpmVersion(),
+          npmRegistry: process.env.CI_NPM_REGISTRY || null,
+        },
         matrix: {
           node: process.version,
           os: process.platform,
@@ -663,7 +659,7 @@ async function runDataMaintenance() {
     } else {
       log.info(`保留工作目录：${workDir}`)
     }
-    log.close()
+    await log.close()
   }
 
   return exitCode

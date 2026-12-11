@@ -1,5 +1,6 @@
 import path from "node:path"
 import { ContractError } from "./errors.mjs"
+import { assertRealInside } from "./paths.mjs"
 
 function assertRelative(name, value) {
   if (!value || typeof value !== "string") throw new ContractError(`${name} 不能为空`)
@@ -46,5 +47,8 @@ export function resolveDataCachePath({ workspace, pluginDir, dataPath }) {
   if (!target.startsWith(pluginRoot + path.sep)) {
     throw new ContractError(`data-cache-path 越界：${dataPath}`)
   }
+  // 插件目录里可能存在指向外部的符号链接：词法通过不代表真实位置也在 plugin/ 内，
+  // 而这个路径会交给 actions/cache，恢复失败时还要 rm -rf
+  assertRealInside({ root: base, target, label: "data-cache-path", raw: dataPath })
   return target
 }

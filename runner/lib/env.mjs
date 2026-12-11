@@ -60,6 +60,20 @@ export function normalizeSha256(value) {
   return hex.length === 64 ? hex : null
 }
 
+/** pnpm 实际版本：浮动依赖，出问题时得能对着 env.json 看是哪一版。 */
+export function pnpmVersion() {
+  try {
+    return execFileSync("pnpm", ["--version"], {
+      encoding: "utf8",
+      timeout: 20000,
+      shell: process.platform === "win32",
+      windowsHide: true,
+    }).trim() || null
+  } catch {
+    return null
+  }
+}
+
 export function writeEnv({ file, extra = {} }) {
   const env = {
     node: process.version,
