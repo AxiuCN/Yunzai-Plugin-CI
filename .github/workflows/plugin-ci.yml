@@ -173,13 +173,20 @@ jobs:
       - name: Setup Redis (Windows)
         if: runner.os == 'Windows'
         shell: bash
-        # 固定 tag，不跟个人仓库的 HEAD；commit 与 sha256 记录进 env.json，升级走 PR
+        # 固定 tag + 校验 sha256：升级 tag 必须在同一个 PR 里改这里，别悄悄换二进制
         run: |
           git clone --depth 1 --branch 8.12.0 https://github.com/zkteco-home/redis-windows "$RUNNER_TEMP/redis-win"
+          # Git Bash 的 sha256sum 给含反斜杠的路径加了 "\" 前缀，先去干净再比对
+          got=$(sha256sum "$RUNNER_TEMP/redis-win/redis-server.exe" | cut -d" " -f1 | tr -d '\\')
+          want=8431ac0ca7a64c11fa9862224f1960ef2f01496bd72e9dd720a15349fc76188b
+          if [ "$got" != "$want" ]; then
+            echo "::error::redis-server.exe 校验失败：$got != $want（有意升级 tag 时同批更新这里）"
+            exit 1
+          fi
           echo "CI_REDIS_BIN=$RUNNER_TEMP/redis-win/redis-server.exe" >> "$GITHUB_ENV"
           echo "CI_REDIS_SOURCE=zkteco-home/redis-windows@8.12.0" >> "$GITHUB_ENV"
           echo "CI_REDIS_COMMIT=$(git -C "$RUNNER_TEMP/redis-win" rev-parse HEAD)" >> "$GITHUB_ENV"
-          echo "CI_REDIS_SHA256=$(sha256sum "$RUNNER_TEMP/redis-win/redis-server.exe" | cut -d" " -f1 | tr -d '\\')" >> "$GITHUB_ENV"
+          echo "CI_REDIS_SHA256=$got" >> "$GITHUB_ENV"
 
       - name: Run CI
         shell: bash

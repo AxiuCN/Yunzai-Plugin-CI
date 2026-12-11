@@ -12,11 +12,44 @@ permissions:
   contents: read
 
 jobs:
+  # 框架基线：push / PR 用「最近一次通过自测的 TRSS commit」，定时任务跑最新 main 抓上游漂移。
+  # 基线由人更新（本仓库只有 contents: read，不给 CI 写权限）：把最新通过自测的 commit 写进文件。
+  baseline:
+    name: Framework baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ref: ${{ steps.read.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read baseline
+        id: read
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          # 定时任务跑最新 main（输出空 ref = 不固定）；其余用基线，免得上游破坏把本仓库自测带红。
+          if [ "$EVENT" = "schedule" ]; then
+            echo "ref=" >> "$GITHUB_OUTPUT"
+            echo "定时任务：跟随 TRSS main 最新"
+            exit 0
+          fi
+          ref="$(tr -d ' \r\n' < .github/framework-baseline.txt)"
+          if [ -z "$ref" ]; then
+            echo "::error::框架基线为空：.github/framework-baseline.txt"
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "框架基线：$ref"
+
   smoke:
     name: Smoke (four combos)
+    needs: baseline
     uses: ./.github/workflows/plugin-ci.yml
     with:
       plugin-dir: fixtures/plugin-smoke
+      # baseline job 在定时任务里输出空 ref（= 最新 main），其余情况给基线 commit
+      framework-ref: ${{ needs.baseline.outputs.ref }}
 
   # macOS 不在默认矩阵里，用一次真实 smoke 保证这条 opt-in 路径不是死的。
   # 只跑定时与手动，避免每次 push 都去抢 macOS 队列。
@@ -31,12 +64,13 @@ jobs:
 
   reduced:
     name: Reduced matrix (linux only)
+    needs: baseline
     uses: ./.github/workflows/plugin-ci.yml
     with:
       plugin-dir: fixtures/plugin-smoke
       platforms: '["ubuntu-latest"]'
+      framework-ref: ${{ needs.baseline.outputs.ref }}
       upload-artifacts: false
-
   negative:
     name: Negative / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -65,24 +99,53 @@ jobs:
       - name: Setup Redis (Windows)
         if: runner.os == 'Windows'
         shell: bash
-        # 与 plugin-ci.yml 保持一致：固定 tag，不跟个人仓库 HEAD
+        # 与 plugin-ci.yml 保持一致：固定 tag + 校验 sha256，不跟个人仓库 HEAD
         run: |
           git clone --depth 1 --branch 8.12.0 https://github.com/zkteco-home/redis-windows "$RUNNER_TEMP/redis-win"
+          # Git Bash 的 sha256sum 给含反斜杠的路径加了 "\" 前缀，先去干净再比对
+          got=$(sha256sum "$RUNNER_TEMP/redis-win/redis-server.exe" | cut -d" " -f1 | tr -d '\\')
+          want=8431ac0ca7a64c11fa9862224f1960ef2f01496bd72e9dd720a15349fc76188b
+          if [ "$got" != "$want" ]; then
+            echo "::error::redis-server.exe 校验失败：$got != $want（有意升级 tag 时同批更新这里）"
+            exit 1
+          fi
           echo "CI_REDIS_BIN=$RUNNER_TEMP/redis-win/redis-server.exe" >> "$GITHUB_ENV"
           echo "CI_REDIS_SOURCE=zkteco-home/redis-windows@8.12.0" >> "$GITHUB_ENV"
           echo "CI_REDIS_COMMIT=$(git -C "$RUNNER_TEMP/redis-win" rev-parse HEAD)" >> "$GITHUB_ENV"
-          echo "CI_REDIS_SHA256=$(sha256sum "$RUNNER_TEMP/redis-win/redis-server.exe" | cut -d" " -f1 | tr -d '\\')" >> "$GITHUB_ENV"
+          echo "CI_REDIS_SHA256=$got" >> "$GITHUB_ENV"
       - name: Expect failure
         shell: bash
+        env:
+          CI_KEEP: "1"
         run: |
           node runner/cli.mjs run \
             --plugin-dir fixtures/plugin-fail \
             --work-dir "$RUNNER_TEMP/ci-negative" \
             --expect-exit 1
+      # 只比退出码不够：还要确认报告写到了「哪个场景、为什么」
+      - name: Assert failure reason in results.json
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs")
+            const file = process.env.RUNNER_TEMP + "/ci-negative/logs/results.json"
+            const r = JSON.parse(fs.readFileSync(file, "utf8"))
+            if (r.e2e.length !== 1) throw new Error("场景数不对：" + r.e2e.length)
+            const s = r.e2e[0]
+            if (s.status !== "failed") throw new Error("场景未标记失败：" + s.status)
+            if (!/超时/.test(s.error || "")) throw new Error("失败原因不含超时：" + s.error)
+            if (r.summary.failed !== 1) throw new Error("summary.failed 不是 1")
+            console.log("negative assertions OK")
+          '
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/ci-negative"
 
   contract:
     name: Contract error
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -100,6 +163,7 @@ jobs:
   environment:
     name: Environment error
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -127,6 +191,7 @@ jobs:
   dead-test:
     name: Dead test detection
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -222,6 +287,7 @@ jobs:
   unit:
     name: Unit / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -237,8 +303,13 @@ jobs:
         run: node --test runner/test/*.test.mjs
 
   timeout-isolation:
-    name: Timeout isolation
-    runs-on: ubuntu-latest
+    name: Timeout isolation / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -246,12 +317,33 @@ jobs:
           node-version: 24
           check-latest: true
       - name: Setup pnpm
+        shell: bash
         run: npm install -g pnpm
-      - name: Setup Redis
+      - name: Setup Redis (Ubuntu)
+        if: runner.os == 'Linux'
+        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y redis-server
           sudo systemctl stop redis-server 2>/dev/null || true
+          echo "CI_REDIS_SOURCE=apt:redis-server" >> "$GITHUB_ENV"
+      - name: Setup Redis (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        # 与 plugin-ci.yml 保持一致：固定 tag + 校验 sha256，不跟个人仓库 HEAD
+        run: |
+          git clone --depth 1 --branch 8.12.0 https://github.com/zkteco-home/redis-windows "$RUNNER_TEMP/redis-win"
+          # Git Bash 的 sha256sum 给含反斜杠的路径加了 "\" 前缀，先去干净再比对
+          got=$(sha256sum "$RUNNER_TEMP/redis-win/redis-server.exe" | cut -d" " -f1 | tr -d '\\')
+          want=8431ac0ca7a64c11fa9862224f1960ef2f01496bd72e9dd720a15349fc76188b
+          if [ "$got" != "$want" ]; then
+            echo "::error::redis-server.exe 校验失败：$got != $want（有意升级 tag 时同批更新这里）"
+            exit 1
+          fi
+          echo "CI_REDIS_BIN=$RUNNER_TEMP/redis-win/redis-server.exe" >> "$GITHUB_ENV"
+          echo "CI_REDIS_SOURCE=zkteco-home/redis-windows@8.12.0" >> "$GITHUB_ENV"
+          echo "CI_REDIS_COMMIT=$(git -C "$RUNNER_TEMP/redis-win" rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "CI_REDIS_SHA256=$got" >> "$GITHUB_ENV"
       - name: Expect timeout stops later scenarios
         shell: bash
         env:
@@ -261,8 +353,8 @@ jobs:
           node runner/cli.mjs run \
             --plugin-dir fixtures/plugin-timeout \
             --work-dir "$RUNNER_TEMP/ci-timeout" \
-            --port 2536 \
-            --redis-port 6379
+            --port 25363 \
+            --redis-port 63793
           code=$?
           set -e
           if [ "$code" -ne 1 ]; then
@@ -281,3 +373,142 @@ jobs:
         if: always()
         shell: bash
         run: rm -rf "$RUNNER_TEMP/ci-timeout"
+
+  # H1 的云端守卫：端口上已有别人的 Redis 时必须拒绝运行，且不能动它的进程与数据
+  port-conflict:
+    name: Port conflict
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          check-latest: true
+      - name: Setup pnpm
+        run: npm install -g pnpm
+      - name: Setup Redis
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          sudo systemctl stop redis-server 2>/dev/null || true
+      - name: Refuse to borrow an occupied Redis port
+        shell: bash
+        run: |
+          redis-server --port 6391 --save "" --appendonly no --daemonize yes
+          for i in $(seq 1 20); do redis-cli -p 6391 ping >/dev/null 2>&1 && break; sleep 0.3; done
+          redis-cli -p 6391 SET precious keep > /dev/null
+          node runner/cli.mjs run \
+            --plugin-dir fixtures/plugin-smoke \
+            --work-dir "$RUNNER_TEMP/ci-port" \
+            --port 25366 \
+            --redis-port 6391 \
+            --expect-exit 2
+          if [ "$(redis-cli -p 6391 GET precious)" != "keep" ]; then
+            echo "::error::预检拒绝后，旧 Redis 里的数据没了"
+            exit 1
+          fi
+          redis-cli -p 6391 ping | grep -q PONG || { echo "::error::旧 Redis 被关掉了"; exit 1; }
+          redis-cli -p 6391 shutdown nosave || true
+
+  # 崩溃夹具：插件主动 process.exit 时必须有报告，而不是无声结束
+  crash:
+    name: Crash handling
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          check-latest: true
+      - name: Setup pnpm
+        run: npm install -g pnpm
+      - name: Setup Redis
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          sudo systemctl stop redis-server 2>/dev/null || true
+      - name: Expect crash to leave a report
+        shell: bash
+        env:
+          CI_KEEP: "1"
+        run: |
+          set +e
+          node runner/cli.mjs run \
+            --plugin-dir fixtures/plugin-crash \
+            --work-dir "$RUNNER_TEMP/ci-crash" \
+            --port 25367 \
+            --redis-port 63797
+          code=$?
+          set -e
+          echo "exit=$code"
+          if [ "$code" -ne 1 ] && [ "$code" -ne 2 ]; then
+            echo "::error::期望退出码 1 或 2，实际 $code"
+            exit 1
+          fi
+          if [ ! -s "$RUNNER_TEMP/ci-crash/logs/bot.log" ]; then
+            echo "::error::没有 bot.log，崩溃没留下证据"
+            exit 1
+          fi
+          if [ -f "$RUNNER_TEMP/ci-crash/logs/results.json" ]; then
+            node -e '
+              const fs = require("fs")
+              const r = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/ci-crash/logs/results.json", "utf8"))
+              if (r.summary.failed < 1) throw new Error("崩溃没有被记为失败")
+              console.log("crash report OK", JSON.stringify(r.summary))
+            '
+          else
+            echo "环境阶段就失败（退出码 2）；按 bot.log 定位"
+          fi
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/ci-crash"
+
+  # 未知动作：默认不判失败，但必须能在 peer-frames 里查到这次调用
+  unknown-action:
+    name: Unknown action
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          check-latest: true
+      - name: Setup pnpm
+        run: npm install -g pnpm
+      - name: Setup Redis
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          sudo systemctl stop redis-server 2>/dev/null || true
+      - name: Run fixture
+        shell: bash
+        env:
+          CI_KEEP: "1"
+        run: |
+          node runner/cli.mjs run \
+            --plugin-dir fixtures/plugin-unknown-action \
+            --work-dir "$RUNNER_TEMP/ci-unknown" \
+            --port 25368 \
+            --redis-port 63798
+      - name: Assert recorded and not failed
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs")
+            const dir = process.env.RUNNER_TEMP + "/ci-unknown/logs"
+            const frames = fs.readFileSync(dir + "/peer-frames.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line))
+            if (!frames.some(frame => frame.action === "ci_nonexistent")) {
+              throw new Error("peer-frames 里没有 ci_nonexistent 这次调用")
+            }
+            const r = JSON.parse(fs.readFileSync(dir + "/results.json", "utf8"))
+            if (r.summary.failed !== 0) throw new Error("未知动作不应判失败")
+            console.log("unknown action OK")
+          '
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/ci-unknown"
