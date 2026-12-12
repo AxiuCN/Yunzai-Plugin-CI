@@ -428,8 +428,7 @@ async function runTests() {
     const dead = judgeDeadTest({
       scenarios: results.e2e,
       allowEmpty: profile.e2e.allowEmpty,
-      allowAllUnsupported:
-        profile.e2e.allowAllUnsupported || Boolean(args["allow-all-unsupported"]),
+      allowAllUnsupported: profile.e2e.allowAllUnsupported || args["allow-all-unsupported"],
     })
     if (dead) {
       log.error(

@@ -22,5 +22,9 @@ export function parseArgs(argv = process.argv.slice(2)) {
       args[body] = true
     }
   }
+  const flag = "allow-all-unsupported"
+  if (Object.hasOwn(args, flag)) {
+    args[flag] = [true, "true", "1"].includes(args[flag])
+  }
   return args
 }
