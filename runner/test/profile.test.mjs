@@ -90,6 +90,15 @@ async function loadFrom(contents) {
   }
 }
 
+test("只有布尔值 true 才能豁免零场景或全部不支持", async () => {
+  const profile = await loadFrom('export default { schema: 1, e2e: { allowEmpty: "false", allowAllUnsupported: "false" } }')
+  assert.equal(profile.e2e.allowEmpty, false)
+  assert.equal(profile.e2e.allowAllUnsupported, false)
+  const allowed = await loadFrom("export default { schema: 1, e2e: { allowEmpty: true, allowAllUnsupported: true } }")
+  assert.equal(allowed.e2e.allowEmpty, true)
+  assert.equal(allowed.e2e.allowAllUnsupported, true)
+})
+
 test("e2e.dirs 必须是数组", async () => {
   await assert.rejects(
     loadFrom(`export default { schema: 1, e2e: { dirs: "test/e2e" } }`),

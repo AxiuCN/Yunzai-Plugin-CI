@@ -229,6 +229,7 @@ jobs:
           PLUGIN_DIR: ${{ inputs.plugin-dir }}
           PROFILE: ${{ inputs.profile }}
           FRAMEWORK_REF: ${{ inputs.framework-ref }}
+          CI_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           CI_DATA_KEY: ${{ steps.restore-data.outputs.cache-hit == 'true' && inputs.data-cache-key || '' }}
         run: |
           args=(run

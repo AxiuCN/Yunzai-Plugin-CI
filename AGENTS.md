@@ -31,7 +31,10 @@
 | 矩阵缩减 | 仅 `platforms` 输入可显式缩减；`env.json` 标记 `reduced`（默认覆盖不全）/ `extended`（多跑 macOS） |
 | 子模块 / 数据缓存 | 可选输入 `submodules`、`data-cache-key`、`data-cache-path`；缓存缺失不失败，插件自行跳过 |
 | 数据维护跑法 | `node runner/cli.mjs data --script <相对路径>`：装环境后跑插件自己的数据脚本，不启动 bot、不跑测试，产出 `data-results.json`；不接 reusable workflow |
-| 协议 | 真实 OneBot v11（WebSocket）；公共侧提供测试对端（peer），不模拟框架侧 |
+| 协议 | 真实 OneBot v11（WebSocket），公共侧提供测试对端（peer），不模拟框架侧。peer 默认在 180 秒内重试连接 |
+| 运行隔离 | 机器人和 Redis 使用不同空闲端口，Redis 仅绑定 `127.0.0.1`。使用独立框架副本，避免覆盖插件源目录 |
+| 场景豁免 | `e2e.allowEmpty` 与 `e2e.allowAllUnsupported` 仅接受布尔值 `true` 开启 |
+| 外部 PR | 工作流通过 `CI_FORK_PR` 标记跨仓库 PR，测试数据可用性由消费者自行检查 |
 | Redis | Linux：apt；Windows：与官方安装器同源的 `zkteco-home/redis-windows` |
 | Windows 运行时 | 官方 Node win-x64 + `zkteco-home/redis-windows`（与 [Yunzai-Windows-Installer](https://github.com/TimeRainStarSky/Yunzai-Windows-Installer) 同源；v1 不装 MSYS2） |
 | Actions | 第一方 action 用 `@v7` major（按用户要求） |

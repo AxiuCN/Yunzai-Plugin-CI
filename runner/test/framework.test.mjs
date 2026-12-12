@@ -4,7 +4,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { resolveProfileEnv, writePluginConfig, pluginDirName, copyPlugin } from "../lib/framework.mjs"
-import { ContractError } from "../lib/errors.mjs"
+import { ContractError, EnvironmentError } from "../lib/errors.mjs"
 
 const vars = {
   APP_ROOT: "/work/framework",
@@ -71,6 +71,17 @@ test("不安全的包名不能作为安装目录名", () => {
   assert.equal(pluginDirName("console"), "console")
   assert.equal(pluginDirName("com10"), "com10")
   assert.equal(pluginDirName("Axiu Plugin"), "Axiu__Plugin")
+})
+
+test("copyPlugin 遇到源目录与安装目录相同时保留原文件", t => {
+  const frameworkDir = fs.mkdtempSync(path.join(os.tmpdir(), "yci-copy-"))
+  t.after(() => fs.rmSync(frameworkDir, { recursive: true, force: true }))
+  const source = path.join(frameworkDir, "plugins", "demo")
+  fs.mkdirSync(source, { recursive: true })
+  const file = path.join(source, "package.json")
+  fs.writeFileSync(file, "{}")
+  assert.throws(() => copyPlugin({ source, frameworkDir, name: "demo" }), EnvironmentError)
+  assert.equal(fs.readFileSync(file, "utf8"), "{}")
 })
 
 test("copyPlugin 拒绝指到 plugins/ 之外的目录名", () => {
