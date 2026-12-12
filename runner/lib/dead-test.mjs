@@ -1,6 +1,6 @@
 /**
  * 死测试判定：没有场景，或全部场景在当前平台都不支持，都说明这套用例没在验证任何东西，
- * 不能算通过（硬约束 1：不得以跳过换通过）。豁免必须写进 profile，显式且可审计。
+ * 不能算通过（硬约束 1：不得以跳过换通过）。豁免必须通过 profile 或命令行显式开启。
  */
 export function judgeDeadTest({ scenarios = [], allowEmpty = false, allowAllUnsupported = false } = {}) {
   if (!scenarios.length) {
