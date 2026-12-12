@@ -208,7 +208,8 @@ function captureWindowsDescendants(pid, { timeout = 30000 } = {}) {
   if (process.platform !== "win32") return []
   const script = [
     "$items = Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId",
-    "$items | ConvertTo-Json -Compress",
+    // CIM 对象自带大量元数据，直接序列化可能超出 spawnSync 的输出上限。
+    "$items | Select-Object ProcessId,ParentProcessId | ConvertTo-Json -Compress",
   ].join("; ")
   const result = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
     encoding: "utf8",
@@ -335,11 +336,15 @@ export function isPortListening({ port, host = "127.0.0.1", timeout = 1000 }) {
  * 收尾时的 SHUTDOWN / `/exit` 关掉的是别人的实例。
  */
 export async function assertPortFree({ port, host = "127.0.0.1", label, flag }) {
-  if (!(await isPortListening({ port, host }))) return
-  throw new EnvironmentError(
-    `${label} 端口已被占用：${host}:${port}\n` +
-      `本机可能已有 Redis / 机器人在跑；换一个 --${flag}，或先停掉占用该端口的进程`,
-  )
+  // 试绑后立即释放，避免向已有服务发起连接。
+  await new Promise((resolve, reject) => {
+    const probe = net.createServer()
+    probe.once("error", error => {
+      const reason = error.code === "EADDRINUSE" ? "已被占用" : `不可用（${error.code}）`
+      reject(new EnvironmentError(`${label} 端口${reason}：${host}:${port}，请换一个 --${flag}`, error))
+    })
+    probe.listen(port, host, () => probe.close(resolve))
+  })
 }
 
 export function copyDir(src, dest, { exclude = [] } = {}) {

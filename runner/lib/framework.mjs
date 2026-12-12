@@ -116,6 +116,9 @@ export function copyPlugin({ source, frameworkDir, name }) {
   // 二道保险：即便调用方漏了校验，也不让目标目录指到 plugins/ 之外
   const safeName = pluginDirName(name, { source: "插件目录名" })
   const target = path.join(frameworkDir, "plugins", safeName)
+  if (path.relative(source, target) === "") {
+    throw new EnvironmentError("插件源目录与安装目录相同，请使用独立的测试框架")
+  }
   fs.rmSync(target, { recursive: true, force: true })
   copyDir(source, target, {
     exclude: [".git", "node_modules", ".dsh", ".ci-harness", "test/.test-tmp", ".test-tmp", "docs/private"],

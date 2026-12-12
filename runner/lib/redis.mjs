@@ -155,7 +155,7 @@ export async function startRedis({ port, workDir, logFile }) {
   const log = fs.createWriteStream(logFile, { flags: "a" })
   const child = spawn(
     binary,
-    ["--port", String(port), "--save", "", "--appendonly", "no", "--dir", dir],
+    ["--bind", "127.0.0.1", "--port", String(port), "--save", "", "--appendonly", "no", "--dir", dir],
     {
       cwd: workDir,
       stdio: ["ignore", "pipe", "pipe"],

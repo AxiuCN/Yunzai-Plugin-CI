@@ -161,8 +161,8 @@ export async function loadProfile({ pluginDir, profilePath = "ci/profile.mjs", e
     e2e: {
       dirs: normalizeDirs(raw.e2e?.dirs),
       requiresSecrets: asArray(raw.e2e?.requiresSecrets, "e2e.requiresSecrets"),
-      allowEmpty: Boolean(raw.e2e?.allowEmpty),
-      allowAllUnsupported: Boolean(raw.e2e?.allowAllUnsupported),
+      allowEmpty: raw.e2e?.allowEmpty === true,
+      allowAllUnsupported: raw.e2e?.allowAllUnsupported === true,
       timeouts: {
         scenario: positiveMs(raw.e2e?.timeouts?.scenario, "e2e.timeouts.scenario", 60000),
         expect: positiveMs(raw.e2e?.timeouts?.expect, "e2e.timeouts.expect", 10000),

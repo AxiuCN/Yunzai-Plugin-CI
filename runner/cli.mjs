@@ -74,6 +74,14 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) {
   process.on(signal, () => onSignal(signal))
 }
 
+function portArg(name, fallback) {
+  const port = Number(args[name] ?? fallback)
+  if (args[name] === true || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new ContractError(`--${name} 必须是 1 到 65535 之间的整数`)
+  }
+  return port
+}
+
 function numberArg(name, fallback) {
   if (args[name] === undefined) return fallback
   const value = Number(args[name])
@@ -116,6 +124,10 @@ async function runTests() {
   if (!fs.existsSync(path.join(pluginDir, "package.json"))) {
     throw new ContractError(`插件目录缺少 package.json：${pluginDir}`)
   }
+  // 本地默认避开生产端口，云端由 workflow 显式指定 2536 / 6379。
+  const port = portArg("port", 25360)
+  const redisPort = portArg("redis-port", 63790)
+  if (port === redisPort) throw new ContractError("机器人和 Redis 必须使用不同端口")
   const workDir = path.resolve(args["work-dir"] || path.join(os.tmpdir(), "yunzai-ci-work"))
   // 必须在写任何日志之前校验：拒绝的目录一个字节都不碰
   prepareWorkDir(workDir)
@@ -123,10 +135,6 @@ async function runTests() {
   fs.mkdirSync(logsDir, { recursive: true })
   const logFile = path.join(logsDir, "runner.log")
   const log = createLogger({ file: logFile })
-  // 本地默认避开 TRSS / Redis 的生产端口（2536 / 6379），免得撞上本机正在跑的实例；
-  // 云端 workflow 显式传 2536 / 6379，独立 VM 上不冲突。
-  const port = numberArg("port", 25360)
-  const redisPort = numberArg("redis-port", 63790)
   const keep = Boolean(args.keep) || process.env.CI_KEEP === "1"
   const startedAt = Date.now()
 

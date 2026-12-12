@@ -63,7 +63,7 @@ export class OneBotPeer {
    * （Windows 上插件多时更明显）。首次连接失败只代表“适配器还没挂上”，
    * 不代表环境坏了，所以在 retryWindow 内退避重试；整段窗口用完才算环境失败。
    */
-  async connect({ timeout = 15000, retryWindow = 60000, retryInterval = 500 } = {}) {
+  async connect({ timeout = 15000, retryWindow = 180000, retryInterval = 500 } = {}) {
     const deadline = Date.now() + retryWindow
     let lastError = null
     for (;;) {

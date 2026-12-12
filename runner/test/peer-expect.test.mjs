@@ -1,4 +1,5 @@
 import test from "node:test"
+import net from "node:net"
 import assert from "node:assert/strict"
 import { OneBotPeer } from "../peer/peer.mjs"
 import { normalizeIdentity } from "../lib/profile.mjs"
@@ -77,16 +78,20 @@ test("expectAction 能匹配已记录动作", async () => {
   assert.equal(action.action, "get_group_info")
 })
 
-test("连接失败会退避重试，窗口用完才报错", async () => {
+test("连接失败会退避重试，窗口用完才报错", async t => {
+  // 立即断开握手，避免系统拒绝连接的耗时占掉整个重试窗口。
+  const server = net.createServer(socket => socket.destroy())
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve))
+  t.after(() => server.close())
   const logs = []
   const peer = new OneBotPeer({
-    url: "ws://127.0.0.1:1/OneBotv11",
+    url: `ws://127.0.0.1:${server.address().port}/OneBotv11`,
     identity: normalizeIdentity({}),
     log: message => logs.push(String(message)),
     expectTimeout: 1000,
   })
   await assert.rejects(
-    peer.connect({ timeout: 1000, retryWindow: 600, retryInterval: 150 }),
+    peer.connect({ timeout: 1000, retryWindow: 2500, retryInterval: 150 }),
     /peer 连接失败（\d+ 次/,
   )
   const attempts = logs.filter(line => line.includes("connect #")).length
