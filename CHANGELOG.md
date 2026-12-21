@@ -4,6 +4,7 @@
 
 ### 修复（未发布）
 
+- **Self Test 平台排队自动重跑**：新增 `.github/workflows/auto-rerun.yml`、`runner/auto-rerun.mjs` 与 `runner/lib/queue-cancel.mjs`；只在首次 attempt 的失败全部是「cancelled + 0 step + 未分配 runner」时调 `rerun-failed-jobs` 一次，有真实失败或起过 runner 的取消都不动，attempt 2 不再触发
 - 修复命令行 `--allow-all-unsupported=false` 和 `0` 仍允许全部场景跳过的问题。
 - 可复用工作流向测试进程传入 `CI_FORK_PR`，供消费者识别跨仓库 PR。
 - 仅在 profile 显式填写布尔值 `true` 时豁免零场景或全部不支持。OneBot 适配器冷启动时，默认连接重试窗口从 60 秒延长至 180 秒。

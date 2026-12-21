@@ -38,6 +38,7 @@
 | Redis | Linux：apt；Windows：与官方安装器同源的 `zkteco-home/redis-windows` |
 | Windows 运行时 | 官方 Node win-x64 + `zkteco-home/redis-windows`（与 [Yunzai-Windows-Installer](https://github.com/TimeRainStarSky/Yunzai-Windows-Installer) 同源；v1 不装 MSYS2） |
 | Actions | 第一方 action 用 `@v7` major（按用户要求） |
+| 平台排队自动重跑 | `.github/workflows/auto-rerun.yml`：只在 `Self Test` 首次 attempt 失败、且所有非成功 job 都是排队取消（`cancelled` + 0 step + 未分配 runner）时自动 `rerun-failed-jobs` 一次；其他失败不动，不会循环 |
 | 消费者引用 | Reusable Workflow 用 `@main`（最新），**不写 commit SHA / tag**；更新只改公共仓库一次。**不打 tag、不开分支保护**（用户决定），推上去即生效 |
 | Secrets | 默认矩阵零 secrets；live 测试拆独立 workflow + environment 审批 |
 | 本地一键跑 | **不提供**（按用户要求） |
